@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"hash/fnv"
 	"log/slog"
 	"net/url"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Autumn-27/artex/db"
 )
@@ -218,6 +220,25 @@ func isDismissedFindingStatus(status string) bool {
 	default:
 		return false
 	}
+}
+
+// findingRecordLocks serialize the duplicate check and the write of findings
+// that share a fingerprint, across all workers in this process: without them
+// two workers reporting the same defect at once both pass the check and both
+// register it. Striped by fingerprint so unrelated findings stay concurrent.
+var findingRecordLocks [64]sync.Mutex
+
+// lockFindingFingerprint locks the stripe for fp and returns its unlock. An
+// empty fingerprint (nothing to match on) takes no lock.
+func lockFindingFingerprint(fp string) func() {
+	if fp == "" {
+		return func() {}
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(fp))
+	mu := &findingRecordLocks[h.Sum32()%uint32(len(findingRecordLocks))]
+	mu.Lock()
+	return mu.Unlock
 }
 
 // fingerprintDuplicate checks already registered active findings in this task,

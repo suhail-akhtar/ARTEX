@@ -1972,6 +1972,11 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		// force_register is the way back out of a wrong suppression: without it the
 		// advice "register it again if it is distinct" is unactionable, because the
 		// retry hits the same check and is suppressed again.
+		if !a.ForceRegister {
+			// Hold the fingerprint's lock from the duplicate check through the
+			// write, so workers reporting the same defect at once register it once.
+			defer lockFindingFingerprint(FindingFingerprint(input))()
+		}
 		if a.ForceRegister {
 			slog.Info("[triage] override: force_register set, registering without duplicate check", "candidate", a.Name)
 		} else if dup, ok := t.fingerprintDuplicate(input); ok {

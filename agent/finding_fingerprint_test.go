@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -164,5 +166,46 @@ func TestReportFindingFingerprintDedupWithoutTriageClientAndComplementsTriage(t 
 	}
 	if got := len(findingNodes(t, ts)); got != 4 {
 		t.Fatalf("expected 4 findings after false_positive re-discovery, got %d", got)
+	}
+}
+
+// Workers of one task that report the same defect at the same moment must
+// register it once: the duplicate check and the write cannot interleave.
+func TestReportFindingConcurrentDuplicatesRegisterOnce(t *testing.T) {
+	d := testDB(t)
+	t.Cleanup(func() { _ = d.Close() })
+	task, err := d.CreateTaskWithOptions("fingerprint dedup race", "register a finding once", db.TaskCreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = d.DeleteFindingsByTask(task.ID)
+		_ = d.DeleteTask(task.ID)
+	})
+
+	const workers = 8
+	report := `{"vulnclass":"sqli","severity":"high","name":"Login SQLi","summary":"POST https://race.lab.local/api/login?user=admin vulnerable to boolean SQLi"}`
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range workers {
+		ts := NewToolSet(d.Exploration(task.ExplorationID), fmt.Sprintf("worker-%d", i))
+		ts.SetTaskID(task.ID)
+		tool := ts.addFinding()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if res := callGuardTool(t, tool, report); res.IsError {
+				t.Errorf("report_finding: %s", res.Flatten())
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	ts := NewToolSet(d.Exploration(task.ExplorationID), "reader")
+	ts.SetTaskID(task.ID)
+	if got := len(findingNodes(t, ts)); got != 1 {
+		t.Fatalf("%d workers reporting the same finding registered %d findings, want 1", workers, got)
 	}
 }

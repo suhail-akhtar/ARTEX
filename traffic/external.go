@@ -69,9 +69,8 @@ func (t *Traffic) RecordExternal(e ExternalExchange) error {
 	reqB := t.spill([]byte(e.RequestBody), reqCT)
 	respB := t.spill([]byte(e.ResponseBody), respCT)
 
-	n := t.seq.Add(1)
 	now := time.Now()
-	id := fmt.Sprintf("%d-%04d", now.Unix(), n%10000)
+	id := t.newExchangeID(now)
 
 	if err := t.insertExchange(id, now.Unix(), host, method, db.TemplatePath(u.EscapedPath()), u.String(), status, respCT, len(e.RequestBody), len(e.ResponseBody), reqHead, reqB, respHead, respB); err != nil {
 		slog.Error("[traffic] failed to ingest external exchange", "url", u.String(), "err", err)

@@ -255,6 +255,11 @@ type Traffic struct {
 	sigScanBeforeCache func() // test-only hook invoked after SQLite scan, before caching
 	seq                atomic.Int64
 	proxy              *mproxy.Proxy
+	// idMu guards the exchange id clock (newExchangeID): the second and the
+	// count within it of the last id handed out.
+	idMu  sync.Mutex
+	idSec int64
+	idN   int
 	// fts reports whether the full-text index is available. False on a driver
 	// build without FTS5: recording and metadata search still work, body search
 	// degrades to unsupported rather than erroring.
@@ -385,6 +390,10 @@ func Open(dir, addr string) (*Traffic, error) {
 	}
 	t := &Traffic{dir: dir, addr: addr, db: db, closed: make(chan struct{}), snaps: newSnapTable(), captureToken: rand.Text(), taskAuthKey: []byte(rand.Text())}
 	if err := t.initIndex(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := t.seedExchangeIDs(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -1208,10 +1217,46 @@ func appliedRules(lines []rewrite.TraceLine) (bool, []int64) {
 	return rewritten, ids
 }
 
-// newExchangeID names a recorded exchange: unix seconds plus a rolling sequence.
+// newExchangeID names a recorded exchange: unix seconds plus a four-digit count
+// within that second. Ids only grow, so they sort in capture order, and none is
+// handed out twice: an id that repeated would make INSERT OR REPLACE overwrite
+// the earlier exchange. Past 9999 in one second the count moves on to the next
+// second rather than wrapping, and a clock that steps back keeps counting from
+// the last id.
 func (t *Traffic) newExchangeID(now time.Time) string {
-	n := t.seq.Add(1)
-	return fmt.Sprintf("%d-%04d", now.Unix(), n%10000)
+	t.idMu.Lock()
+	defer t.idMu.Unlock()
+	switch sec := now.Unix(); {
+	case sec > t.idSec:
+		t.idSec, t.idN = sec, 0
+	case t.idN < 9999:
+		t.idN++
+	default:
+		t.idSec, t.idN = t.idSec+1, 0
+	}
+	return fmt.Sprintf("%d-%04d", t.idSec, t.idN)
+}
+
+// seedExchangeIDs starts the id clock after the newest stored exchange id, so a
+// restart within the same second cannot hand out an id that is already taken.
+func (t *Traffic) seedExchangeIDs() error {
+	var last string
+	err := t.db.QueryRow(`SELECT id FROM exchanges
+WHERE id GLOB '[0-9]*-[0-9][0-9][0-9][0-9]' ORDER BY length(id) DESC, id DESC LIMIT 1`).Scan(&last)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("traffic: reading the newest exchange id: %w", err)
+	}
+	secText, nText, _ := strings.Cut(last, "-")
+	sec, err1 := strconv.ParseInt(secText, 10, 64)
+	n, err2 := strconv.Atoi(nText)
+	if err1 != nil || err2 != nil {
+		return nil
+	}
+	t.idSec, t.idN = sec, n
+	return nil
 }
 
 // storedBody is one body after the inline/spill decision: inline is what goes in

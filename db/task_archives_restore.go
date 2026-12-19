@@ -506,8 +506,54 @@ func insertArchiveRows(tx *sql.Tx, table string, raw json.RawMessage) error {
 	if rawRowCount(raw) == 0 {
 		return nil
 	}
-	_, err = tx.Exec(`INSERT INTO `+table+` SELECT * FROM json_populate_recordset(NULL::`+table+`,$1::json)`, string(raw))
+	cols, err := archiveRowColumns(tx, table, raw)
+	if err != nil {
+		return err
+	}
+	if len(cols) == 0 {
+		_, err = tx.Exec(`INSERT INTO `+table+` SELECT * FROM json_populate_recordset(NULL::`+table+`,$1::json)`, string(raw))
+		return err
+	}
+	// Name only the columns the archive has. json_populate_recordset turns a
+	// missing key into NULL, which breaks every NOT NULL column added after the
+	// archive was written; left out of the column list, it takes its schema
+	// default instead.
+	list := strings.Join(cols, ",")
+	_, err = tx.Exec(`INSERT INTO `+table+` (`+list+`) SELECT `+list+` FROM json_populate_recordset(NULL::`+table+`,$1::json)`, string(raw))
 	return err
+}
+
+// archiveRowColumns returns the quoted names of table's columns that appear as
+// keys in at least one archived row, in table order. Keys for columns the table
+// no longer has are ignored, as json_populate_recordset ignores them.
+func archiveRowColumns(tx *sql.Tx, table string, raw json.RawMessage) ([]string, error) {
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, err
+	}
+	present := map[string]bool{}
+	for _, row := range rows {
+		for k := range row {
+			present[k] = true
+		}
+	}
+	res, err := tx.Query(`SELECT column_name FROM information_schema.columns
+WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position`, table)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Close()
+	var cols []string
+	for res.Next() {
+		var name string
+		if err := res.Scan(&name); err != nil {
+			return nil, err
+		}
+		if present[name] {
+			cols = append(cols, `"`+strings.ReplaceAll(name, `"`, `""`)+`"`)
+		}
+	}
+	return cols, res.Err()
 }
 
 func insertArchiveJSONSequenceRows(tx *sql.Tx, table string, reader io.Reader) (int64, error) {

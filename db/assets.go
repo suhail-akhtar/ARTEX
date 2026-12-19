@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/url"
 	"sort"
@@ -122,6 +123,32 @@ func (s *AssetStore) withCompanyScopeMutation(fn func(*AssetStore) (int64, error
 		return 0, err
 	}
 	return id, nil
+}
+
+// bestEffort runs a side-effect write that must not break the asset write that
+// triggered it. A failed statement aborts the whole Postgres transaction, so
+// just ignoring the error isn't enough: the caller's next statement would fail
+// with 25P02. Run it in a savepoint and roll back to that on failure. Savepoints
+// nest, so a side effect can trigger its own.
+func (s *AssetStore) bestEffort(what string, fn func() error) {
+	if s.tx == nil {
+		if err := fn(); err != nil {
+			slog.Warn("[assets] side-effect write failed", "what", what, "err", err)
+		}
+		return
+	}
+	if _, err := s.tx.Exec(`SAVEPOINT asset_side_effect`); err != nil {
+		slog.Warn("[assets] side-effect write skipped: savepoint failed", "what", what, "err", err)
+		return
+	}
+	if err := fn(); err != nil {
+		slog.Warn("[assets] side-effect write failed", "what", what, "err", err)
+		if _, rbErr := s.tx.Exec(`ROLLBACK TO SAVEPOINT asset_side_effect`); rbErr != nil {
+			slog.Warn("[assets] side-effect rollback failed", "what", what, "err", rbErr)
+			return
+		}
+	}
+	_, _ = s.tx.Exec(`RELEASE SAVEPOINT asset_side_effect`)
 }
 
 func (s *AssetStore) resolveCompanyWithICP(rootDomain, ipStr, icp string) (*int64, error) {
@@ -490,9 +517,12 @@ func (s *AssetStore) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err erro
 	}
 
 	// side effect 1: ensure root domain exists
-	_, _ = s.UpsertRootDomain(UpsertRootDomainReq{
-		Domain: rootDomain,
-		TaskID: req.TaskID,
+	s.bestEffort("root domain of subdomain", func() error {
+		_, err := s.UpsertRootDomain(UpsertRootDomainReq{
+			Domain: rootDomain,
+			TaskID: req.TaskID,
+		})
+		return err
 	})
 
 	// side effect 2: if A/AAAA record, upsert each IP + bind domain.
@@ -508,10 +538,13 @@ func (s *AssetStore) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err erro
 				if ipStr == "" {
 					ipStr = candidate
 				}
-				_, _ = s.UpsertIP(UpsertIPReq{
-					IP:           candidate,
-					BoundDomains: []string{domain},
-					TaskID:       req.TaskID,
+				s.bestEffort("ip of subdomain record", func() error {
+					_, err := s.UpsertIP(UpsertIPReq{
+						IP:           candidate,
+						BoundDomains: []string{domain},
+						TaskID:       req.TaskID,
+					})
+					return err
 				})
 			}
 		}
@@ -519,7 +552,11 @@ func (s *AssetStore) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err erro
 
 	cseg := calcCSegment(ipStr)
 	if companyID == nil && ipStr != "" {
-		companyID, _ = s.resolveCompanyWithICP("", ipStr, "")
+		s.bestEffort("company of subdomain ip", func() error {
+			var err error
+			companyID, err = s.resolveCompanyWithICP("", ipStr, "")
+			return err
+		})
 	}
 
 	var taskIDs string
@@ -774,11 +811,14 @@ RETURNING id`,
 		if port > 0 {
 			openPorts = []PortService{{Port: port, Service: serviceName}}
 		}
-		_, _ = s.UpsertIP(UpsertIPReq{
-			IP:           req.IP,
-			BoundDomains: boundDomains,
-			OpenPorts:    openPorts,
-			TaskID:       req.TaskID,
+		s.bestEffort("ip of http service", func() error {
+			_, err := s.UpsertIP(UpsertIPReq{
+				IP:           req.IP,
+				BoundDomains: boundDomains,
+				OpenPorts:    openPorts,
+				TaskID:       req.TaskID,
+			})
+			return err
 		})
 	}
 	return id, nil
@@ -897,11 +937,14 @@ RETURNING id`,
 		if domain != "" {
 			boundDomains = []string{domain}
 		}
-		_, _ = s.UpsertIP(UpsertIPReq{
-			IP:           req.IP,
-			BoundDomains: boundDomains,
-			OpenPorts:    []PortService{{Port: req.Port, Service: serviceName}},
-			TaskID:       req.TaskID,
+		s.bestEffort("ip of service", func() error {
+			_, err := s.UpsertIP(UpsertIPReq{
+				IP:           req.IP,
+				BoundDomains: boundDomains,
+				OpenPorts:    []PortService{{Port: req.Port, Service: serviceName}},
+				TaskID:       req.TaskID,
+			})
+			return err
 		})
 	}
 	s.linkHostAssets(domain, rootDomain, req.TaskID)
@@ -913,10 +956,16 @@ RETURNING id`,
 // asset — so those asset types stay populated and can anchor task scope. Best-effort.
 func (s *AssetStore) linkHostAssets(domain, rootDomain string, taskID int64) {
 	if rootDomain != "" {
-		_, _ = s.UpsertRootDomain(UpsertRootDomainReq{Domain: rootDomain, TaskID: taskID})
+		s.bestEffort("root domain of host", func() error {
+			_, err := s.UpsertRootDomain(UpsertRootDomainReq{Domain: rootDomain, TaskID: taskID})
+			return err
+		})
 	}
 	if domain != "" && domain != rootDomain && net.ParseIP(domain) == nil {
-		_, _ = s.UpsertSubdomain(UpsertSubdomainReq{Domain: domain, TaskID: taskID})
+		s.bestEffort("subdomain of host", func() error {
+			_, err := s.UpsertSubdomain(UpsertSubdomainReq{Domain: domain, TaskID: taskID})
+			return err
+		})
 	}
 }
 
@@ -1022,7 +1071,10 @@ RETURNING id`,
 	// root_domain + subdomain(+IP) so those asset types get populated too.
 	s.linkHostAssets(domain, rootDomain, req.TaskID)
 	if req.IP != "" {
-		_, _ = s.UpsertIP(UpsertIPReq{IP: req.IP, TaskID: req.TaskID})
+		s.bestEffort("ip of endpoint", func() error {
+			_, err := s.UpsertIP(UpsertIPReq{IP: req.IP, TaskID: req.TaskID})
+			return err
+		})
 	}
 	return id, nil
 }

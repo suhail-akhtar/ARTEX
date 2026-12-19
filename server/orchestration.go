@@ -229,9 +229,9 @@ func (s *Server) toolListTasks() actool.CoreTool {
 				} else if end > t.CreatedAt {
 					dur = end - t.CreatedAt
 				}
-				row := map[string]any{"id": t.ID, "description": t.Description, "goal": t.Goal, "status": status, "run_seconds": dur}
-				if t.ParentRef != "" {
-					row["parent_ref"] = t.ParentRef
+				row := map[string]any{"id": t.ID, "description": t.Description, "goal": t.goal(), "status": status, "run_seconds": dur}
+				if ref := t.parentRef(); ref != "" {
+					row["parent_ref"] = ref
 				}
 				llmState := t.llmStateSnapshot()
 				if llmState.ProfileID == nil {
@@ -391,10 +391,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 				return actool.Errorf(err.Error()), nil
 			}
 			if a.ParentRef != "" {
-				t.ParentRef = a.ParentRef
-				if id, e := strconv.ParseInt(t.ID, 10, 64); e == nil {
-					_ = s.m.PG().SetParentRef(id, a.ParentRef)
-				}
+				s.m.SetTaskParentRef(t, a.ParentRef)
 			}
 			// Shared post-create flow: HTTP task creation (server.go createTask) reuses this same launchTask:
 			// seed + a visibly-in-background goal decomposition (round 0 / LLM steps / per-goal) + engine.Run.

@@ -130,6 +130,11 @@ type taskLifecycleState struct {
 	CompanyIDs     []int64
 	CategoryID     *int64
 	CategoryName   string
+	// Changed on a published task (retarget, spawn link, quiet-mode switch)
+	// while the planner and the API read it.
+	Goal          string
+	ParentRef     string
+	PlanQuietMode bool
 }
 
 func (t *Task) lifecycleSnapshot() taskLifecycleState {
@@ -158,7 +163,30 @@ func (t *Task) lifecycleSnapshotLocked() taskLifecycleState {
 		CompanyIDs:     append([]int64(nil), t.CompanyIDs...),
 		CategoryID:     cloneInt64Ptr(t.CategoryID),
 		CategoryName:   t.CategoryName,
+		Goal:           t.Goal,
+		ParentRef:      t.ParentRef,
+		PlanQuietMode:  t.PlanQuietMode,
 	}
+}
+
+// goal, parentRef and planQuietMode read fields that can change while the task
+// runs; use them instead of the bare fields on a published task.
+func (t *Task) goal() string {
+	t.lifecycleMu.RLock()
+	defer t.lifecycleMu.RUnlock()
+	return t.Goal
+}
+
+func (t *Task) parentRef() string {
+	t.lifecycleMu.RLock()
+	defer t.lifecycleMu.RUnlock()
+	return t.ParentRef
+}
+
+func (t *Task) planQuietMode() bool {
+	t.lifecycleMu.RLock()
+	defer t.lifecycleMu.RUnlock()
+	return t.PlanQuietMode
 }
 
 func (t *Task) updateLifecycle(update func(*taskLifecycleState)) {
@@ -183,7 +211,21 @@ func (t *Task) updateLifecycle(update func(*taskLifecycleState)) {
 	t.CompanyIDs = append(t.CompanyIDs[:0], state.CompanyIDs...)
 	t.CategoryID = cloneInt64Ptr(state.CategoryID)
 	t.CategoryName = state.CategoryName
+	t.Goal = state.Goal
+	t.ParentRef = state.ParentRef
+	t.PlanQuietMode = state.PlanQuietMode
 	t.lifecycleMu.Unlock()
+}
+
+// SetTaskParentRef records the parent task of a spawned task, on the live
+// handle and in the database.
+func (m *Manager) SetTaskParentRef(t *Task, parentRef string) {
+	t.updateLifecycle(func(state *taskLifecycleState) { state.ParentRef = parentRef })
+	if id, err := strconv.ParseInt(t.ID, 10, 64); err == nil {
+		if err := m.pg.SetParentRef(id, parentRef); err != nil {
+			log.Printf("[orchestration] task %s: persist parent ref: %v", t.ID, err)
+		}
+	}
 }
 
 type taskLLMState struct {
@@ -1341,13 +1383,13 @@ func (m *Manager) UpdateTaskMetadata(taskID string, patch pgdb.TaskPatch) (*Task
 	if task == nil {
 		return nil, nil
 	}
+	// Live switch (#86): runRound reads the quiet-mode flag per round, so the
+	// next planning round (edge or heartbeat) already respects the new value.
 	task.updateLifecycle(func(state *taskLifecycleState) {
 		state.Name = updated.Name
 		state.PinnedAt = unixOrZero(updated.PinnedAt)
+		state.PlanQuietMode = updated.PlanQuietMode
 	})
-	// Live switch (#86): runRound reads the flag per round, so the next
-	// planning round (edge or heartbeat) already respects the new value.
-	task.PlanQuietMode = updated.PlanQuietMode
 	// Turbo: the committed flag is what a decision is checked against, so a
 	// switch off holds from the commit above even before this store.
 	task.turbo.Store(updated.Turbo)

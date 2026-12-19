@@ -3953,10 +3953,18 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 
 	// Emit a standard SSE id: line so the browser echoes it as Last-Event-ID on
-	// auto-reconnect (see cursor precedence above).
+	// auto-reconnect (see cursor precedence above). Unsaved records (ID 0, the
+	// "not stored" notice from emitActivity) go out without an id line so they
+	// don't move the reconnect cursor.
+	sent := newSentActivityIDs(since)
 	sendSSE := func(a db.Activity) {
 		b, _ := json.Marshal(activityDTO(a))
-		fmt.Fprintf(w, "id: %d\ndata: %s\n\n", a.ID, b)
+		if a.ID > 0 {
+			fmt.Fprintf(w, "id: %d\ndata: %s\n\n", a.ID, b)
+			sent.add(a.ID)
+		} else {
+			fmt.Fprintf(w, "data: %s\n\n", b)
+		}
 		flusher.Flush()
 	}
 
@@ -3966,7 +3974,7 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 	// batch, so loop instead of a single fixed read; on a query error log it and close
 	// so the client reconnects and retries from its last id (broadcast is lossy — the
 	// DB is the source of truth). The Broadcaster keeps buffering live events meanwhile;
-	// the id<=since skip below drops any that this replay already covered.
+	// the sent-id check below drops any that this replay already covered.
 	const replayBatch = 500
 	for {
 		items, cursor, err := t.Store.ActivityList(intentPtr, since, replayBatch)
@@ -4000,13 +4008,14 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 			if !ok || !s.sessionOK(tok) {
 				return
 			}
-			if a.ID <= since {
-				continue // already replayed
+			// Live events can arrive out of id order (planner and workers insert
+			// and publish concurrently), so skip only ids already sent.
+			if a.ID > 0 && sent.has(a.ID) {
+				continue // already sent (replay or live)
 			}
 			if intentPtr != nil && (a.NodeID == nil || *a.NodeID != *intentPtr) {
 				continue // scoped session: only this intent's steps
 			}
-			since = a.ID
 			sendSSE(a)
 		case <-ping.C:
 			if !s.sessionOK(tok) {

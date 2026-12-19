@@ -1332,14 +1332,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			log.Printf("[planner] task %s planning error: %v", t.ID, err)
 		case met:
 			log.Printf("[planner] task %s judged all goals met: %q", t.ID, reason)
-			// All goals met → persist the task state as done (the frontend DTO shows this terminal state first).
-			if err := e.m.SetTaskStatus(t.ID, "done"); err != nil {
-				log.Printf("[planner] task %s failed to persist completion: %v", t.ID, err)
-			}
-			// Task judged complete → cancel the running workers at once: whatever their
-			// in-flight intents produce no longer matters. The next worker-loop pass claims
-			// nothing new at the terminal gate; the cancelled ones take the "task completed" branch below and end up stopped (not blocked).
-			e.cancelExec(t.ID, agent.AbortGoalMet)
+			e.settleGoalsMet(t)
 		default:
 			log.Printf("[planner] task %s planning finished", t.ID)
 		}
@@ -2086,6 +2079,25 @@ func (e *Engine) statefulGuardForTask() *intercept.StatefulTargetGuard {
 		e.statefulGuard = intercept.NewStatefulTargetGuard()
 	})
 	return e.statefulGuard
+}
+
+// settleGoalsMet applies a planner round's all-goals-met verdict: it persists done
+// (the frontend DTO shows this terminal state first) and cancels the running
+// workers. The write is guarded like the other terminal writes, so a timeout or
+// failure that settled while the round was in flight keeps its status; that
+// path stops its own workers.
+func (e *Engine) settleGoalsMet(t *Task) {
+	won, err := e.m.SetTaskStatusGuarded(t.ID, "done", "")
+	if err != nil {
+		log.Printf("[planner] task %s failed to persist completion: %v", t.ID, err)
+	} else if !won {
+		log.Printf("[planner] task %s already settled; goal-met verdict not applied", t.ID)
+		return
+	}
+	// Task judged complete → cancel the running workers at once: whatever their
+	// in-flight intents produce no longer matters. The next worker-loop pass claims
+	// nothing new at the terminal gate; the cancelled ones take runIntent's "task completed" branch and end up stopped (not blocked).
+	e.cancelExec(t.ID, agent.AbortGoalMet)
 }
 
 func (e *Engine) emitPollLoopOperatorHandoff(t *Task, workerName string, intentID int64) {

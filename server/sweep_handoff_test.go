@@ -120,10 +120,22 @@ func TestRunIntentSweepLoopEmitsGateConstantFactAndOperatorHandoff(t *testing.T)
 	if !s.engine.beginTaskOperation(task.ID) {
 		t.Fatal("beginTaskOperation failed")
 	}
+	select {
+	case <-task.notify:
+	default:
+	}
 	ok := s.engine.runIntent(ctx, task, "work#1", worker, intent, token, time.Now(), "", "")
 	s.engine.decInflight(task.ID)
 	if !ok {
 		t.Fatal("runIntent returned false")
+	}
+	// The handoff must not wake the planner: on a goalless task that round sees
+	// no open or running intent (paused is excluded) and settles the task done,
+	// stranding the operator request.
+	select {
+	case <-task.notify:
+		t.Fatal("sweep-loop operator handoff woke the planner")
+	default:
 	}
 
 	node, err := task.Store.GetNode(intentID)

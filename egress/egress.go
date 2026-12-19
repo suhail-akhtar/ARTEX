@@ -262,13 +262,14 @@ func (g *Governor) reserve(h *hostState) time.Duration {
 
 // backoff is the wait after a 429/503: Retry-After (seconds or HTTP date), else
 // BaseDelay doubled per retry, capped at MaxDelay. ok is false when Retry-After
-// asks for more than MaxDelay.
+// asks for more than MaxDelay: no retry, but the host still pauses for MaxDelay
+// instead of getting the next request straight away.
 func (g *Governor) backoff(h http.Header, attempt int) (d time.Duration, ok bool) {
 	v := strings.TrimSpace(h.Get("Retry-After"))
 	if n, err := strconv.ParseInt(v, 10, 64); err == nil && n >= 0 {
 		maxSec := max(int64(g.p.MaxDelay/time.Second), 0)
 		if n > maxSec {
-			return 0, false
+			return g.p.MaxDelay, false
 		}
 		return time.Duration(n) * time.Second, true
 	}

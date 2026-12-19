@@ -138,16 +138,29 @@ func TestBackoff(t *testing.T) {
 	if code, _ := do(t, g, context.Background(), "POST", s.URL+"/always"); code != 503 || s.hits.Load() != 6 {
 		t.Fatalf("POST: status %d, hits %d; want no retry", code, s.hits.Load())
 	}
+	beforeFar := time.Now()
 	if code, _ := do(t, g, context.Background(), "GET", s.URL+"/far"); code != 429 || s.hits.Load() != 7 {
 		t.Fatalf("Retry-After beyond MaxDelay: status %d, hits %d; want no retry", code, s.hits.Load())
+	}
+	// No retry, but a host that asked for an hour still pauses for MaxDelay.
+	farURL, err := url.Parse(s.URL + "/far")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.mu.Lock()
+	until := g.hosts[HostKey(farURL)].notBefore
+	g.mu.Unlock()
+	if wantUntil := beforeFar.Add(open.MaxDelay); until.Before(wantUntil) {
+		t.Fatalf("Retry-After beyond MaxDelay paused the host until %s, want at least %s (MaxDelay %s)", until.Format(time.RFC3339Nano), wantUntil.Format(time.RFC3339Nano), open.MaxDelay)
 	}
 	h := http.Header{"Retry-After": {time.Now().Add(2 * time.Second).UTC().Format(http.TimeFormat)}}
 	if d, ok := g.backoff(h, 0); !ok || d <= 0 || d > 2*time.Second {
 		t.Fatalf("HTTP-date Retry-After: %s, %v", d, ok)
 	}
 	// A huge second count used to wrap Duration and look like an immediate retry.
-	if d, ok := g.backoff(http.Header{"Retry-After": {"9223372036854775807"}}, 0); ok || d != 0 {
-		t.Fatalf("overflow Retry-After: %s %v, want refuse", d, ok)
+	// Refused, with the pause capped at MaxDelay.
+	if d, ok := g.backoff(http.Header{"Retry-After": {"9223372036854775807"}}, 0); ok || d != open.MaxDelay {
+		t.Fatalf("overflow Retry-After: %s %v, want refuse with a %s pause", d, ok, open.MaxDelay)
 	}
 }
 

@@ -583,6 +583,12 @@ func (p *EgressPolicy) inNever(addr netip.Addr) bool {
 		return true
 	}
 	addr = addr.Unmap()
+	// Same for metadata, link-local and unspecified space.
+	for _, pfx := range alwaysNever {
+		if pfx.Contains(addr) {
+			return true
+		}
+	}
 	for _, pfx := range p.Never {
 		if pfx.Contains(addr) {
 			return true

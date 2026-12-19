@@ -21,6 +21,24 @@ var neverCIDRs = func() []string {
 	return cidrs
 }()
 
+// alwaysNever is the part of neverCIDRs every EgressPolicy enforces, even
+// without a runner-supplied Never list. Panel-side tools (WebFetch, wire and
+// custom HTTP tools, target fingerprint, enrichment) build their policy without
+// one, and a scope covering metadata or link-local space must not open it for
+// them any more than for a worker. Loopback stays out: on the panel it's the
+// panel host itself and the panel-side tests serve fixtures from it. Workers
+// still get it through the runner's Never list.
+var alwaysNever = func() []netip.Prefix {
+	var out []netip.Prefix
+	for _, p := range mustParsePrefixes(neverCIDRs) {
+		if p.Addr().IsLoopback() {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}()
+
 // nat64WKP is the NAT64 well-known prefix (RFC 6052): a NAT64 gateway connects
 // 64:ff9b::a.b.c.d to the IPv4 address a.b.c.d.
 var nat64WKP = netip.MustParsePrefix("64:ff9b::/96")

@@ -51,6 +51,13 @@ func (restoreInterceptFakeTx) Rollback() error                { return nil }
 
 func (c *restoreInterceptFakeConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	state := c.driver.state
+	if strings.Contains(query, "FROM information_schema.columns") {
+		// The restore names the archived columns in its INSERT.
+		return &restoreInterceptFakeColumns{names: []string{
+			"id", "rule_id", "conversation_id", "task_id", "agent_name", "tool_name", "tool_input",
+			"status", "reason", "decided_by", "decision_source", "target_key", "created_at",
+		}}, nil
+	}
 	for _, table := range []string{"intercept_rules", "conversations"} {
 		if strings.Contains(query, "FROM "+table+" ") {
 			id, ok := args[0].Value.(int64)
@@ -89,6 +96,22 @@ func (r *restoreInterceptFakeRows) Next(dest []driver.Value) error {
 	}
 	r.done = true
 	dest[0] = r.value
+	return nil
+}
+
+type restoreInterceptFakeColumns struct {
+	names []string
+	next  int
+}
+
+func (r *restoreInterceptFakeColumns) Columns() []string { return []string{"column_name"} }
+func (r *restoreInterceptFakeColumns) Close() error      { return nil }
+func (r *restoreInterceptFakeColumns) Next(dest []driver.Value) error {
+	if r.next >= len(r.names) {
+		return io.EOF
+	}
+	dest[0] = r.names[r.next]
+	r.next++
 	return nil
 }
 

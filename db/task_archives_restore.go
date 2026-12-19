@@ -299,9 +299,14 @@ WHERE archive.id=$1 FOR UPDATE OF archive,task`, archiveID).Scan(&taskID, &expID
 			return nil, fmt.Errorf("%w: incomplete %s", ErrTaskArchiveFormatMismatch, table)
 		}
 		// Restrict every row to the archived task, including its opt-in.
-		query := "INSERT INTO " + table + " SELECT * FROM json_populate_recordset(NULL::" + table + ",$1::json) WHERE task_id=$2"
+		query, err := archiveInsertSQL(tx, table, raw, "json_populate_recordset")
+		if err != nil {
+			return nil, fmt.Errorf("restore %s: %w", table, err)
+		}
+		query += " WHERE task_id=$2"
 		if table == "task_dreamer_state" {
-			query += " AND lease_token='' AND lease_until IS NULL"
+			// An archive that predates leases has no lease key: not leased.
+			query += " AND COALESCE(lease_token,'')='' AND lease_until IS NULL"
 		}
 		res, err := tx.Exec(query, string(raw), taskID)
 		if err != nil {
@@ -400,11 +405,18 @@ FROM task_archives a WHERE a.id=$1 AND a.task_id=s.task_id AND a.aggregate_stats
 }
 
 func restoreExplorationStub(tx *sql.Tx, raw json.RawMessage, expID int64) error {
-	_, err := tx.Exec(`UPDATE explorations current SET
- description=archived.description,goal=archived.goal,status=archived.status,
- created_at=archived.created_at,updated_at=archived.updated_at
+	row := firstArchiveRow(raw)
+	keys, err := archiveRowKeys(row)
+	if err != nil {
+		return err
+	}
+	set := archivedSet(keys, []string{"description", "goal", "status", "created_at", "updated_at"})
+	if set == "" {
+		return nil
+	}
+	_, err = tx.Exec(`UPDATE explorations current SET `+set+`
 FROM json_populate_record(NULL::explorations,$2::json) archived
-WHERE current.id=$1 AND archived.id=$1`, expID, string(firstArchiveRow(raw)))
+WHERE current.id=$1 AND archived.id=$1`, expID, string(row))
 	return err
 }
 
@@ -413,20 +425,44 @@ func restoreTaskStub(tx *sql.Tx, row map[string]any, taskID, remaining int64) er
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(`UPDATE tasks current SET
- name=archived.name,category_id=archived.category_id,description=archived.description,goal=archived.goal,
- status=archived.status,paused=archived.paused,queued=false,queued_at=NULL,queue_mode='',
- llm_profile_id=archived.llm_profile_id,active_llm_profile_id=archived.active_llm_profile_id,
- llm_chain_revision=archived.llm_chain_revision,company_id=archived.company_id,parent_ref=archived.parent_ref,
- timeout_seconds=archived.timeout_seconds,plan_heartbeat_seconds=archived.plan_heartbeat_seconds,
- coverage_enabled=archived.coverage_enabled,pinned_at=archived.pinned_at,first_run_at=archived.first_run_at,
- deadline_at=CASE WHEN archived.paused AND $3>0 THEN now()+make_interval(secs=>$3::double precision)
-                  ELSE archived.deadline_at END,
- deleted_at=NULL,archived_at=NULL,completed_at=archived.completed_at,
- created_at=archived.created_at,updated_at=archived.updated_at
+	keys := make(map[string]bool, len(row))
+	for k := range row {
+		keys[k] = true
+	}
+	set := archivedSet(keys, []string{
+		"name", "category_id", "description", "goal", "status", "paused",
+		"llm_profile_id", "active_llm_profile_id", "llm_chain_revision", "company_id", "parent_ref",
+		"timeout_seconds", "plan_heartbeat_seconds", "coverage_enabled", "pinned_at", "first_run_at",
+		"completed_at", "created_at", "updated_at",
+	}, "queued=false", "queued_at=NULL", "queue_mode=''", "deleted_at=NULL", "archived_at=NULL")
+	if keys["deadline_at"] {
+		set += `,deadline_at=CASE WHEN archived.paused AND $3>0 THEN now()+make_interval(secs=>$3::double precision)
+                  ELSE archived.deadline_at END`
+	} else {
+		set += `,deadline_at=CASE WHEN archived.paused AND $3>0 THEN now()+make_interval(secs=>$3::double precision)
+                  ELSE current.deadline_at END`
+	}
+	_, err = tx.Exec(`UPDATE tasks current SET `+set+`
 FROM json_populate_record(NULL::tasks,$2::json) archived
 WHERE current.id=$1 AND archived.id=$1`, taskID, string(raw), remaining)
 	return err
+}
+
+// archivedSet builds the SET list of a stub UPDATE: col=archived.col for each
+// column the archived row has a key for, then the fixed assignments. A column
+// the archive predates has no key, and json_populate_record would give NULL;
+// left out, it keeps the value the stub row already has. A key whose value is
+// null still restores NULL.
+func archivedSet(keys map[string]bool, cols []string, fixed ...string) string {
+	parts := make([]string, 0, len(cols)+len(fixed))
+	for _, c := range cols {
+		if keys[c] {
+			q := quoteArchiveIdent(c)
+			parts = append(parts, q+"=archived."+q)
+		}
+	}
+	parts = append(parts, fixed...)
+	return strings.Join(parts, ",")
 }
 
 func firstArchiveRow(raw json.RawMessage) json.RawMessage {
@@ -506,37 +542,43 @@ func insertArchiveRows(tx *sql.Tx, table string, raw json.RawMessage) error {
 	if rawRowCount(raw) == 0 {
 		return nil
 	}
-	cols, err := archiveRowColumns(tx, table, raw)
+	query, err := archiveInsertSQL(tx, table, raw, "json_populate_recordset")
 	if err != nil {
 		return err
 	}
-	if len(cols) == 0 {
-		_, err = tx.Exec(`INSERT INTO `+table+` SELECT * FROM json_populate_recordset(NULL::`+table+`,$1::json)`, string(raw))
-		return err
-	}
-	// Name only the columns the archive has. json_populate_recordset turns a
-	// missing key into NULL, which breaks every NOT NULL column added after the
-	// archive was written; left out of the column list, it takes its schema
-	// default instead.
-	list := strings.Join(cols, ",")
-	_, err = tx.Exec(`INSERT INTO `+table+` (`+list+`) SELECT `+list+` FROM json_populate_recordset(NULL::`+table+`,$1::json)`, string(raw))
+	_, err = tx.Exec(query, string(raw))
 	return err
 }
 
-// archiveRowColumns returns the quoted names of table's columns that appear as
-// keys in at least one archived row, in table order. Keys for columns the table
-// no longer has are ignored, as json_populate_recordset ignores them.
-func archiveRowColumns(tx *sql.Tx, table string, raw json.RawMessage) ([]string, error) {
-	var rows []map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &rows); err != nil {
-		return nil, err
+// archiveInsertSQL returns the INSERT that restores archived rows (fn is
+// json_populate_recordset for an array, json_populate_record for one object)
+// into table, naming only the columns the archive has keys for. The populate
+// functions turn a missing key into NULL, which breaks every NOT NULL column
+// added after the archive was written; left out of the column list, such a
+// column takes its schema default instead. Callers may append a WHERE or
+// ON CONFLICT clause; it sees every column of the populated record.
+func archiveInsertSQL(tx *sql.Tx, table string, raw json.RawMessage, fn string) (string, error) {
+	cols, err := archiveTableColumns(tx, table)
+	if err != nil {
+		return "", err
 	}
-	present := map[string]bool{}
-	for _, row := range rows {
-		for k := range row {
-			present[k] = true
-		}
+	keys, err := archiveRowKeys(raw)
+	if err != nil {
+		return "", err
 	}
+	return archiveInsertFor(table, fn, archiveColumnList(cols, keys)), nil
+}
+
+func archiveInsertFor(table, fn, list string) string {
+	from := ` FROM ` + fn + `(NULL::` + table + `,$1::json)`
+	if list == "" {
+		return `INSERT INTO ` + table + ` SELECT *` + from
+	}
+	return `INSERT INTO ` + table + ` (` + list + `) SELECT ` + list + from
+}
+
+// archiveTableColumns lists table's column names in table order.
+func archiveTableColumns(tx *sql.Tx, table string) ([]string, error) {
 	res, err := tx.Query(`SELECT column_name FROM information_schema.columns
 WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position`, table)
 	if err != nil {
@@ -549,22 +591,65 @@ WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_posit
 		if err := res.Scan(&name); err != nil {
 			return nil, err
 		}
-		if present[name] {
-			cols = append(cols, `"`+strings.ReplaceAll(name, `"`, `""`)+`"`)
-		}
+		cols = append(cols, name)
 	}
 	return cols, res.Err()
+}
+
+// archiveRowKeys returns the keys present in at least one archived row; raw is
+// a JSON array of objects or a single object.
+func archiveRowKeys(raw json.RawMessage) (map[string]bool, error) {
+	var rows []map[string]json.RawMessage
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && trimmed[0] == '{' {
+		var row map[string]json.RawMessage
+		if err := json.Unmarshal(trimmed, &row); err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+	} else if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, err
+	}
+	keys := map[string]bool{}
+	for _, row := range rows {
+		for k := range row {
+			keys[k] = true
+		}
+	}
+	return keys, nil
+}
+
+// archiveColumnList quotes the columns of cols that are keys, joined for an
+// INSERT column list. Keys for columns the table no longer has are ignored, as
+// the populate functions ignore them. Empty when no key names a column.
+func archiveColumnList(cols []string, keys map[string]bool) string {
+	var out []string
+	for _, c := range cols {
+		if keys[c] {
+			out = append(out, quoteArchiveIdent(c))
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+func quoteArchiveIdent(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
 func insertArchiveJSONSequenceRows(tx *sql.Tx, table string, reader io.Reader) (int64, error) {
 	if table != "llm_records" {
 		return 0, fmt.Errorf("archive streamed restore table %q is not allowed", table)
 	}
-	statement, err := tx.Prepare(`INSERT INTO llm_records SELECT * FROM json_populate_record(NULL::llm_records,$1::json)`)
+	cols, err := archiveTableColumns(tx, table)
 	if err != nil {
 		return 0, err
 	}
-	defer statement.Close()
+	// Rows of one archive share their keys, so this normally prepares once.
+	statements := map[string]*sql.Stmt{}
+	defer func() {
+		for _, st := range statements {
+			_ = st.Close()
+		}
+	}()
 	decoder := json.NewDecoder(reader)
 	var count int64
 	for {
@@ -577,6 +662,18 @@ func insertArchiveJSONSequenceRows(tx *sql.Tx, table string, reader io.Reader) (
 		trimmed := bytes.TrimSpace(raw)
 		if len(trimmed) == 0 || trimmed[0] != '{' {
 			return 0, errors.New("streamed archive row must be a JSON object")
+		}
+		keys, err := archiveRowKeys(trimmed)
+		if err != nil {
+			return 0, err
+		}
+		list := archiveColumnList(cols, keys)
+		statement := statements[list]
+		if statement == nil {
+			if statement, err = tx.Prepare(archiveInsertFor(table, "json_populate_record", list)); err != nil {
+				return 0, err
+			}
+			statements[list] = statement
 		}
 		if _, err := statement.Exec(string(trimmed)); err != nil {
 			return 0, err
@@ -630,7 +727,11 @@ func restoreArchiveAssets(tx *sql.Tx, taskID int64, raw json.RawMessage) (map[in
 		}
 		row["task_ids"] = mergeJSONTaskID(row["task_ids"], taskID)
 		assetRaw, _ := json.Marshal(row)
-		res, err := tx.Exec(`INSERT INTO assets SELECT * FROM json_populate_record(NULL::assets,$1::json) ON CONFLICT DO NOTHING`, string(assetRaw))
+		query, err := archiveInsertSQL(tx, "assets", assetRaw, "json_populate_record")
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := tx.Exec(query+` ON CONFLICT DO NOTHING`, string(assetRaw))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -797,7 +898,11 @@ func restoreTaskScopes(tx *sql.Tx, raw json.RawMessage) ([]string, error) {
 		return warnings, nil
 	}
 	encoded, _ := json.Marshal(kept)
-	_, err = tx.Exec(`INSERT INTO task_scope SELECT * FROM json_populate_recordset(NULL::task_scope,$1::json) ON CONFLICT DO NOTHING`, string(encoded))
+	query, err := archiveInsertSQL(tx, "task_scope", encoded, "json_populate_recordset")
+	if err != nil {
+		return warnings, err
+	}
+	_, err = tx.Exec(query+` ON CONFLICT DO NOTHING`, string(encoded))
 	return warnings, err
 }
 
@@ -906,7 +1011,11 @@ func restoreInterceptRows(tx *sql.Tx, raw json.RawMessage) ([]string, error) {
 		return warnings, nil
 	}
 	encoded, _ := json.Marshal(rows)
-	_, err = tx.Exec(`INSERT INTO intercept_pending SELECT * FROM json_populate_recordset(NULL::intercept_pending,$1::json)`, string(encoded))
+	query, err := archiveInsertSQL(tx, "intercept_pending", encoded, "json_populate_recordset")
+	if err != nil {
+		return warnings, err
+	}
+	_, err = tx.Exec(query, string(encoded))
 	return warnings, err
 }
 

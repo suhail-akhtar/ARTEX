@@ -3944,7 +3944,7 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 	// between aren't lost; dedup the overlap by skipping channel events whose
 	// id was already replayed.
 	ch, unsub := s.engine.Broadcaster().Subscribe(t.ID)
-	defer unsub()
+	defer func() { unsub() }() // unsub is replaced when the stream resubscribes
 
 	// Open the stream before the history replay below, which runs DB queries:
 	// until the first bytes arrive the client keeps showing "Reconnecting".
@@ -3968,34 +3968,43 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 
-	// Compensate the DB backlog after `since` in batches until caught up. This is the
+	// Compensate the DB backlog after `from` in batches until caught up. This is the
 	// gap between the history snapshot and the live tail — NOT the first-page history
 	// (that's the /activity/history endpoint). A long task can have far more than one
 	// batch, so loop instead of a single fixed read; on a query error log it and close
 	// so the client reconnects and retries from its last id (broadcast is lossy — the
 	// DB is the source of truth). The Broadcaster keeps buffering live events meanwhile;
-	// the sent-id check below drops any that this replay already covered.
+	// rows this stream already sent are skipped.
 	const replayBatch = 500
-	for {
-		items, cursor, err := t.Store.ActivityList(intentPtr, since, replayBatch)
-		if err != nil {
-			log.Printf("[activity/stream] task=%s replay since=%d: %v", t.ID, since, err)
-			return
-		}
-		for _, a := range items {
-			if !s.sessionOK(tok) {
-				return
+	catchUp := func(from int64) bool {
+		for {
+			items, cursor, err := t.Store.ActivityList(intentPtr, from, replayBatch)
+			if err != nil {
+				log.Printf("[activity/stream] task=%s replay since=%d: %v", t.ID, from, err)
+				return false
 			}
-			sendSSE(a)
+			for _, a := range items {
+				if !s.sessionOK(tok) {
+					return false
+				}
+				if a.ID > 0 && sent.has(a.ID) {
+					continue
+				}
+				sendSSE(a)
+			}
+			if cursor > from {
+				from = cursor
+			}
+			if len(items) < replayBatch {
+				break
+			}
 		}
-		if cursor > since {
-			since = cursor
-		}
-		if len(items) < replayBatch {
-			break
-		}
+		flusher.Flush()
+		return true
 	}
-	flusher.Flush()
+	if !catchUp(since) {
+		return
+	}
 
 	ctx := r.Context()
 	ping := time.NewTicker(20 * time.Second)
@@ -4005,8 +4014,20 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case a, ok := <-ch:
-			if !ok || !s.sessionOK(tok) {
+			if !s.sessionOK(tok) {
 				return
+			}
+			if !ok {
+				// The broadcaster dropped this subscriber because it fell too far
+				// behind, so live events were lost. Resubscribe first, then fill the
+				// gap from the DB: every stored row above the sent floor that this
+				// stream has not sent, which also covers rows published out of order.
+				unsub()
+				ch, unsub = s.engine.Broadcaster().Subscribe(t.ID)
+				if !catchUp(sent.floor) {
+					return
+				}
+				continue
 			}
 			// Live events can arrive out of id order (planner and workers insert
 			// and publish concurrently), so skip only ids already sent.

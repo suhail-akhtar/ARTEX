@@ -797,7 +797,9 @@ WHERE task_id=$1 AND intent_id=$2 AND state='running'`, taskID, intentID)
 
 // syncFrontierFromEntryTx updates (or inserts in coverage mode) the matching
 // coverage_frontier cell inside RecordCoverage's transaction. Waived cells stay
-// waived unless a vulnerability is reported.
+// waived unless a vulnerability is reported. A vulnerable cell stays vulnerable,
+// with its intent and evidence: a later clean retest or follow-up on the same
+// cell must not hide a confirmed finding or reopen it for testing.
 func syncFrontierFromEntryTx(tx *sql.Tx, taskID int64, e CoverageEntry) error {
 	var mode string
 	if err := tx.QueryRow(`SELECT COALESCE(task_mode,'goal') FROM tasks WHERE id=$1`, taskID).Scan(&mode); err != nil {
@@ -809,11 +811,15 @@ func syncFrontierFromEntryTx(tx *sql.Tx, taskID int64, e CoverageEntry) error {
 	nextState := FrontierStateForOutcome(e)
 	res, err := tx.Exec(`UPDATE coverage_frontier
 SET state = CASE
-      WHEN state = 'waived' AND $6 <> 'vulnerable' THEN state
+      WHEN state IN ('waived','vulnerable') AND $6 <> 'vulnerable' THEN state
       ELSE $6
     END,
-    intent_id = COALESCE($7, intent_id),
-    evidence = CASE WHEN $8 <> '' THEN $8 ELSE evidence END,
+    intent_id = CASE WHEN state = 'vulnerable' AND $6 <> 'vulnerable' THEN intent_id ELSE COALESCE($7, intent_id) END,
+    evidence = CASE
+      WHEN state = 'vulnerable' AND $6 <> 'vulnerable' THEN evidence
+      WHEN $8 <> '' THEN $8
+      ELSE evidence
+    END,
     updated_at = now()
 WHERE task_id=$1 AND surface=$2 AND risk_area=$3 AND actor=$4 AND vector=$5`,
 		taskID, e.Surface, e.RiskArea, e.Actor, e.Vector, nextState, nullID(e.IntentID), e.Evidence)
@@ -833,11 +839,15 @@ WHERE task_id=$1 AND surface=$2 AND risk_area=$3 AND actor=$4 AND vector=$5`,
 	if e.Actor != "" && (nextState == FrontierStateVulnerable || !isActorScopedRiskArea(e.RiskArea)) {
 		res2, err := tx.Exec(`UPDATE coverage_frontier
 SET state = CASE
-      WHEN state = 'waived' AND $5 <> 'vulnerable' THEN state
+      WHEN state IN ('waived','vulnerable') AND $5 <> 'vulnerable' THEN state
       ELSE $5
     END,
-    intent_id = COALESCE($6, intent_id),
-    evidence = CASE WHEN $7 <> '' THEN $7 ELSE evidence END,
+    intent_id = CASE WHEN state = 'vulnerable' AND $5 <> 'vulnerable' THEN intent_id ELSE COALESCE($6, intent_id) END,
+    evidence = CASE
+      WHEN state = 'vulnerable' AND $5 <> 'vulnerable' THEN evidence
+      WHEN $7 <> '' THEN $7
+      ELSE evidence
+    END,
     updated_at = now()
 WHERE task_id=$1 AND surface=$2 AND risk_area=$3 AND actor='' AND vector=$4`,
 			taskID, e.Surface, e.RiskArea, e.Vector, nextState, nullID(e.IntentID), e.Evidence)

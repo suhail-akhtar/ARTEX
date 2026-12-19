@@ -1761,3 +1761,28 @@ CREATE INDEX IF NOT EXISTS idx_coverage_frontier_task_state ON coverage_frontier
 CREATE INDEX IF NOT EXISTS idx_coverage_frontier_task_asset ON coverage_frontier(task_id, state, asset_id);
 CREATE UNIQUE INDEX IF NOT EXISTS coverage_ledger_task_cell_uidx ON coverage_ledger(task_id, surface, risk_area, vector);
 CREATE UNIQUE INDEX IF NOT EXISTS coverage_frontier_task_cell_uidx ON coverage_frontier(task_id, surface, risk_area, actor, vector);
+-- Migration 0030 adds these CHECKs, but on a fresh install schema.sql has
+-- already created the column and table above when it runs, so its IF NOT EXISTS
+-- clauses skip them. Add them here when missing so fresh and upgraded installs
+-- end up with the same constraints. NOT VALID first so a stray legacy row can
+-- not block startup; it is validated when the existing rows allow it.
+DO $$
+DECLARE c record;
+BEGIN
+    FOR c IN
+        SELECT * FROM (VALUES
+            ('tasks', 'tasks_task_mode_valid', $c$CHECK (task_mode IN ('goal', 'coverage'))$c$),
+            ('coverage_frontier', 'coverage_frontier_state_valid',
+             $c$CHECK (state IN ('untested', 'running', 'verified_clean', 'vulnerable', 'waived', 'out_of_scope'))$c$)
+        ) AS v(tbl, name, def)
+    LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = c.tbl::regclass AND conname = c.name) THEN
+            EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I %s NOT VALID', c.tbl, c.name, c.def);
+            BEGIN
+                EXECUTE format('ALTER TABLE %I VALIDATE CONSTRAINT %I', c.tbl, c.name);
+            EXCEPTION WHEN check_violation THEN
+                RAISE WARNING '% on %: existing rows violate it, so it only applies to new writes', c.name, c.tbl;
+            END;
+        END IF;
+    END LOOP;
+END $$;

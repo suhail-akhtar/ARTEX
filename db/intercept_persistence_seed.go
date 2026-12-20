@@ -68,3 +68,44 @@ WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 	}
 	return d.SetSetting(flag, "done")
 }
+
+// seedPlatformActionApprovalRules installs the operator approvals for the platform
+// actions an assistant can call (intercept.PlatformActionTools): starting an
+// engagement and deleting shared assets. Like the persistence rules they are
+// matched on the built-in path, so Turbo and allow rules do not skip them. A
+// request nobody answers is denied after ten minutes, so a forgotten request
+// does not hold the conversation forever. Own one-shot flag, so an operator who
+// disables a rule later keeps it disabled.
+func (d *DB) seedPlatformActionApprovalRules() error {
+	const flag = "intercept_platform_action_rules_v1"
+	if v, _, _ := d.GetSetting(flag); v == "done" {
+		return nil
+	}
+	rules := []struct {
+		name    string
+		pattern string
+		message string
+	}{
+		{
+			name:    "[built-in] Platform action: start an engagement",
+			pattern: `^spawn_task$`,
+			message: "Approval needed: the agent asks to start a new engagement. Check the target and the goal: once approved, workers start testing it. The new engagement starts with the target gate on and Turbo off.",
+		},
+		{
+			name:    "[built-in] Platform action: delete assets",
+			pattern: `^delete_assets_by_host$`,
+			message: "Approval needed: the agent asks to delete every asset of one host from the shared asset library. This cannot be undone and affects every task.",
+		},
+	}
+	for _, r := range rules {
+		if _, err := d.Exec(`
+INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
+SELECT $1, true, 95, 'tool_name', 'regex', $2, 'ask', $3, true, 600, 'deny'
+WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
+			r.name, r.pattern, r.message,
+		); err != nil {
+			return fmt.Errorf("rule %q: %w", r.name, err)
+		}
+	}
+	return d.SetSetting(flag, "done")
+}

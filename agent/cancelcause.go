@@ -63,6 +63,8 @@ var (
 		"The user clicked stop, actively aborting this main agent or conversation agent run. Activity records already produced are kept, and you can continue sending the next message")
 	AbortChatPausedWithTask = cause("chat_paused_with_task", "Task pause aborted the main agent chat",
 		"When the user paused the task, the running main agent conversation was cancelled along with it. Activity records already produced are kept; this turn's messages are not automatically replayed after the task resumes")
+	AbortChatTokenCap = cause("chat_token_cap", "This turn reached its token cap",
+		"This conversation turn used more tokens than the per-turn cap allows (Settings: assistant_turn_token_cap), so it was stopped before the next model call. Activity records already produced are kept; send a narrower request or raise the cap")
 	AbortChatTurnFinished = cause("chat_turn_finished", "Turn finished normally; context released",
 		"This conversation turn finished normally, and the server is releasing that turn's context resources. This is not an interruption; if it appears in an interruption message, the cancel and finish events raced")
 

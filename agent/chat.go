@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -41,6 +42,39 @@ type ChatAgent struct {
 	nonStreamingFn func() bool  // resolver: use non-streaming (Complete) path? (nil = streaming)
 	noaEnabledFn   func() bool  // resolver: use experimental noa compaction? (nil = off)
 	maxTokensFn    func() int   // resolver: per-reply output cap (nil/0 = send no cap)
+	turnCapFn      func(agentKey string) int
+}
+
+// SetTurnTokenCap wires a resolver for the per-turn token cap of an agent key:
+// input plus output tokens of every model call in one turn. 0 = no cap. Read
+// per turn, so a settings change applies to the next message.
+func (c *ChatAgent) SetTurnTokenCap(fn func(agentKey string) int) { c.turnCapFn = fn }
+
+func (c *ChatAgent) turnTokenCap(agentKey string) int {
+	if c.turnCapFn == nil {
+		return 0
+	}
+	return c.turnCapFn(agentKey)
+}
+
+// turnCapEmit wraps emit so a turn whose cumulative usage passes limit is
+// cancelled with AbortChatTokenCap. The harness reports usage cumulatively after
+// each model call, so the check needs no running sum. limit <= 0 = no cap.
+func turnCapEmit(limit int, cancel context.CancelCauseFunc, emit func(db.Activity)) func(db.Activity) {
+	if limit <= 0 {
+		return emit
+	}
+	return func(r db.Activity) {
+		if emit != nil {
+			emit(r)
+		}
+		if r.Kind != "usage" || r.InputTokens == nil || r.OutputTokens == nil {
+			return
+		}
+		if *r.InputTokens+*r.OutputTokens > limit {
+			cancel(AbortChatTokenCap)
+		}
+	}
 }
 
 func NewChatAgent(prov llm.Provider, model, workDir string, tx *transcript.Store, window int) *ChatAgent {
@@ -300,11 +334,16 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	// re-unlock skill-gated MCPs from prior Skill() calls in the reloaded history so
 	// revealed tools stay callable across the fresh session.
 	seedUnlockFromHistory(s.Messages(), def.UnlockSkill)
-	text, _, err := captureRunSession(ctx, s, message, func(r db.Activity) {
+	ctx, cancelCap := context.WithCancelCause(ctx)
+	defer cancelCap(AbortChatTurnFinished)
+	text, _, err := captureRunSession(ctx, s, message, turnCapEmit(c.turnTokenCap(agentKey), cancelCap, func(r db.Activity) {
 		if emit != nil {
 			r.Worker = agentKey
 			emit(r)
 		}
-	})
+	}))
+	if err != nil && errors.Is(context.Cause(ctx), AbortChatTokenCap) {
+		return text, nil // the result step already says why the turn stopped
+	}
 	return text, err
 }

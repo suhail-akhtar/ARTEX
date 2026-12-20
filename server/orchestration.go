@@ -341,28 +341,27 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			if pin != nil {
 				llmIDs = []int64{*pin}
 			}
-			// Target gate: a child spawned from a gated scope is gated too, and keeps
-			// the block rules of the calling task. Read from the caller's scope, never
-			// from parent_ref (optional and written by the model). Pins and allow rules
-			// are never copied. Gate-off caller or no scope: created as before.
+			// An agent-spawned task always starts with the target gate on and Turbo
+			// off, whatever the caller runs with: the agent chose the target, so every
+			// new host waits for an operator until one approves it. The operator can
+			// turn Turbo on for the child from its header. The block rules of a gated
+			// calling task are copied; pins and allow rules never are. Everything is
+			// read from the caller's scope, never from parent_ref (optional and
+			// written by the model).
 			// The caller id is read whether or not the gate is on (#841, review
 			// 6154399166): it is the trust boundary for company-grant inheritance,
 			// and a chat session (ConversationID, no TaskID) leaves it 0 so nothing
 			// is auto-approved for the child.
-			var gate *bool
+			gateOn := true
+			gate := &gateOn
 			var blockRules []db.TaskInterceptRuleInput
 			var callerID int64
-			turbo := true
+			const turbo = false
 			if scope, ok := intercept.TargetScopeFromContext(ctx); ok {
-				if scope.Turbo != nil {
-					turbo = scope.Turbo()
-				}
 				if id, err := strconv.ParseInt(scope.TaskID, 10, 64); err == nil && id > 0 {
 					callerID = id
 				}
 				if scope.Enabled != nil && scope.Enabled() {
-					on := true
-					gate = &on
 					if callerID > 0 {
 						block, _, err := s.m.Assets().TaskInterceptRulesSplit(callerID)
 						if err != nil {
@@ -618,6 +617,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.refreshBuiltinToolSchemas()
 	s.seedAutoDefaultBindings()
 	s.seedAutoGoalConstraintBindings()
+	s.seedAssistantTurnLimit()
 	s.seedPlannerDefaultBindings()
 	s.seedPlannerListAssetsBinding()
 	s.seedCompanyScopeRebind()

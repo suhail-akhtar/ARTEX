@@ -294,10 +294,10 @@ func (g *gateServer) checkSpawnedChild(t *testing.T, childID string, gate bool, 
 	}
 }
 
-// A task spawned through spawn_task takes the target gate of the calling scope
-// (D23) and, from a gated task, that task's block rules (D24). It never takes
-// pins or allow rules, and parent_ref plays no part. A gate-off caller and a
-// call with no scope create the child as before: gate off, no rules.
+// A task spawned through spawn_task always starts gated (D23, tightened: the
+// agent chose the target, so a gate-off caller no longer passes "off" on) and,
+// from a gated task, keeps that task's block rules (D24). It never takes pins or
+// allow rules, and parent_ref plays no part.
 func TestSpawnedTaskInheritsGateFromCaller(t *testing.T) {
 	g := newGateServer(t)
 	on := true
@@ -341,9 +341,9 @@ func TestSpawnedTaskInheritsGateFromCaller(t *testing.T) {
 		{"gated task", scoped(gated.targetScope(intercept.DefaultTargetWaitBound)), "", true, blockOnly},
 		{"gated task, parent_ref names a gate-off task", scoped(gated.targetScope(0)), open.ID, true, blockOnly},
 		{"gated conversation", scoped(gatedChat), "", true, nil},
-		{"gate-off task", scoped(open.targetScope(0)), "", false, nil},
-		{"gate-off task, parent_ref names a gated task", scoped(open.targetScope(0)), gated.ID, false, nil},
-		{"no scope, parent_ref names a gated task", context.Background(), gated.ID, false, nil},
+		{"gate-off task", scoped(open.targetScope(0)), "", true, nil},
+		{"gate-off task, parent_ref names a gated task", scoped(open.targetScope(0)), gated.ID, true, nil},
+		{"no scope, parent_ref names a gated task", context.Background(), gated.ID, true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := map[string]any{"description": "spawned child", "goal": gateTestGoal}
@@ -405,9 +405,10 @@ func (p *toolCallProvider) Complete(ctx context.Context, req llm.CompletionReque
 }
 
 // spawn_task called by the model of an auto conversation, through the real
-// harness, tool binding and tool context: the child takes the conversation's
-// flag. The unit test above builds the caller's context by hand; this one shows
-// the conversation's scope reaches the tool.
+// harness, tool binding, guard and tool context. The call waits for an operator
+// (a built-in human-only ask, Turbo or not); once approved the child starts
+// gated. The unit test above builds the caller's context by hand; this one shows
+// the conversation's scope and the approval reach the tool.
 func TestSpawnTaskSeesCallerScopeThroughHarness(t *testing.T) {
 	g := newGateServer(t)
 	for _, gate := range []bool{true, false} {
@@ -419,12 +420,24 @@ func TestSpawnTaskSeesCallerScopeThroughHarness(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = g.m.pg.DeleteConversation(conv.ID) })
+			// The gated case also runs with Turbo on: Turbo must not accept the
+			// request, so approveSpawnRequest still finds it pending.
+			if _, err := g.m.pg.Exec(`UPDATE conversations SET turbo=$1 WHERE id=$2`, gate, conv.ID); err != nil {
+				t.Fatal(err)
+			}
+			ca := agent.NewChatAgent(&toolCallProvider{tool: "spawn_task", input: string(in)}, "test-model", g.m.dir, nil, 10000)
+			ca.SetGuard(g.s.chatGuard()) // the guard production chat agents run with
 			g.s.cfgMu.Lock()
-			g.s.chatAgent = agent.NewChatAgent(&toolCallProvider{tool: "spawn_task", input: string(in)}, "test-model", g.m.dir, nil, 10000)
+			g.s.chatAgent = ca
 			g.s.cfgMu.Unlock()
 			// The server context of this fixture is cancelled; the turn gets its own.
 			ctx, cancel := context.WithCancelCause(intercept.WithConvID(context.Background(), conv.ID))
+			approved := make(chan error, 1)
+			go func() { approved <- approveSpawnRequest(g, conv.ID) }()
 			g.s.runConversationTurn(ctx, cancel, conv, "spawn the child task", g.s.convBusyKey(conv.ID))
+			if err := <-approved; err != nil {
+				t.Fatal(err)
+			}
 			var childID string
 			for _, task := range g.m.List() {
 				if task.Description == desc {
@@ -435,9 +448,24 @@ func TestSpawnTaskSeesCallerScopeThroughHarness(t *testing.T) {
 				t.Fatal("the model's spawn_task call created no task")
 			}
 			g.cleanupTask(t, childID)
-			g.checkSpawnedChild(t, childID, gate, nil)
+			g.checkSpawnedChild(t, childID, true, nil)
 		})
 	}
+}
+
+// approveSpawnRequest waits for the spawn_task approval request of a
+// conversation and allows it as an operator would.
+func approveSpawnRequest(g *gateServer, convID int64) error {
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		var id int64
+		err := g.m.pg.QueryRow(`SELECT id FROM intercept_pending WHERE conversation_id=$1 AND tool_name='spawn_task' AND status='pending' ORDER BY id LIMIT 1`, convID).Scan(&id)
+		if err == nil {
+			return g.m.interceptor.Decide(id, true, "ARTEX", "192.0.2.1")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return fmt.Errorf("no spawn_task approval request appeared for conversation %d", convID)
 }
 
 // A conversation started by a trigger of a gated task is gated (D25): a single

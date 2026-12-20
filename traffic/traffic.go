@@ -2121,6 +2121,10 @@ func (t *Traffic) DeleteHost(host string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	raw, err := t.deleteRaw(tx, `host LIKE ?`, `host LIKE ?`, like)
+	if err != nil {
+		return 0, err
+	}
 	// Staged before the commit so a filesystem failure can still abort the whole
 	// deletion, and before gcBlobs so reference collection sees the correct live
 	// set — a staged tree is invisible to it.
@@ -2133,7 +2137,7 @@ func (t *Traffic) DeleteHost(host string) (int64, error) {
 	}
 	t.clearSignalCache()
 	t.reapStage(stageDir)
-	if n > 0 {
+	if n > 0 || raw > 0 {
 		t.reclaim()
 		if err := t.gcBlobs(); err != nil {
 			return n, err
@@ -2167,6 +2171,11 @@ func (t *Traffic) DeleteOlderThan(cutoffUnix int64) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	// Raw captures keep unix milliseconds.
+	raw, err := t.deleteRaw(tx, `started_at < ?`, `ts < ?`, cutoffUnix*1000)
+	if err != nil {
+		return 0, err
+	}
 	stageDir, moves, err := t.stageTrees(legacy)
 	if err != nil {
 		return 0, errors.Join(err, t.restoreTrees(stageDir, moves))
@@ -2176,7 +2185,7 @@ func (t *Traffic) DeleteOlderThan(cutoffUnix int64) (int64, error) {
 	}
 	t.clearSignalCache()
 	t.reapStage(stageDir)
-	if n > 0 {
+	if n > 0 || raw > 0 {
 		t.reclaim()
 		if err := t.gcBlobs(); err != nil {
 			return n, err
@@ -2213,6 +2222,9 @@ func (t *Traffic) DeleteAll() (deleted int64, reclaimed int64, err error) {
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op once committed
 	if deleted, err = t.deleteWhere(tx, `1=1`); err != nil {
+		return 0, 0, err
+	}
+	if _, err := t.deleteRaw(tx, `1=1`, `1=1`); err != nil {
 		return 0, 0, err
 	}
 	// Staged before the commit so a filesystem failure can still abort the whole
@@ -2324,6 +2336,32 @@ func (t *Traffic) deleteWhere(tx *sql.Tx, where string, args ...any) (int64, err
 	}
 	n, _ := res.RowsAffected()
 	return n, nil
+}
+
+// deleteRaw removes the raw TCP streams and UDP datagrams matching the
+// conditions, with their blob references, so a clear, a retention sweep or a
+// host deletion takes the raw payloads with the exchanges; the blobs
+// themselves are collected afterwards by gcBlobs. The two tables keep their
+// time in different columns, hence one condition each over the same args.
+// Archiving does not call it: raw captures are not part of a task archive, so
+// they stay until retention or a clear.
+func (t *Traffic) deleteRaw(tx *sql.Tx, tcpWhere, udpWhere string, args ...any) (int64, error) {
+	var deleted int64
+	for _, q := range []struct{ table, where string }{
+		{"raw_tcp_streams", tcpWhere},
+		{"raw_udp_datagrams", udpWhere},
+	} {
+		if _, err := tx.Exec(`DELETE FROM blob_refs WHERE exchange_id IN (SELECT id FROM `+q.table+` WHERE `+q.where+`)`, args...); err != nil {
+			return 0, fmt.Errorf("delete %s blob references: %w", q.table, err)
+		}
+		res, err := tx.Exec(`DELETE FROM `+q.table+` WHERE `+q.where, args...)
+		if err != nil {
+			return 0, fmt.Errorf("delete %s: %w", q.table, err)
+		}
+		n, _ := res.RowsAffected()
+		deleted += n
+	}
+	return deleted, nil
 }
 
 // hostTrees returns the on-disk directory of every host matching the condition.
@@ -2616,6 +2654,12 @@ func (t *Traffic) stageDeleteHostsExact(hosts []string, archiveID, taskID int64)
 		n, err := t.deleteWhere(tx, `host=?`, h)
 		if err != nil {
 			return fail(err)
+		}
+		// An archive keeps no raw captures, so archiving leaves them in place.
+		if archiveID == 0 {
+			if _, err := t.deleteRaw(tx, `host=?`, `host=?`, h); err != nil {
+				return fail(err)
+			}
 		}
 		stage.deleted += n
 	}

@@ -615,10 +615,26 @@ func (p *EgressPolicy) ipInScopeCIDR(addr netip.Addr) bool {
 	}
 	for _, pfx := range p.CIDRs {
 		if pfx.Contains(addr) {
+			// Loopback is the panel's own host for panel-side tools, which get
+			// no runner Never list: only a scope entry that names loopback
+			// itself opens it, never a wide one (0.0.0.0/0, ::/0) that merely
+			// covers it.
+			if addr.IsLoopback() && !prefixWithinLoopback(pfx) {
+				continue
+			}
 			return true
 		}
 	}
 	return false
+}
+
+// prefixWithinLoopback reports whether every address of pfx is loopback.
+func prefixWithinLoopback(pfx netip.Prefix) bool {
+	pfx = pfx.Masked()
+	if pfx.Addr().Is4() {
+		return pfx.Bits() >= 8 && pfx.Addr().IsLoopback()
+	}
+	return pfx.Bits() == 128 && pfx.Addr().IsLoopback()
 }
 
 func isDefaultDeniedAddr(addr netip.Addr) bool {

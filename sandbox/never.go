@@ -27,7 +27,8 @@ var neverCIDRs = func() []string {
 // one, and a scope covering metadata or link-local space must not open it for
 // them any more than for a worker. Loopback stays out: on the panel it's the
 // panel host itself and the panel-side tests serve fixtures from it. Workers
-// still get it through the runner's Never list.
+// still get it through the runner's Never list, and for panel-side tools only
+// a scope entry that names loopback itself opens it (see ipInScopeCIDR).
 var alwaysNever = func() []netip.Prefix {
 	var out []netip.Prefix
 	for _, p := range mustParsePrefixes(neverCIDRs) {

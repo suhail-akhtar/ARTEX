@@ -856,8 +856,8 @@ function ApprovalTable({
                   <MatchCell row={row} />
                 </TableCell>
                 <TableCell className="hidden xl:table-cell">
-                  <code className="block break-all text-muted-foreground text-xs">
-                    {headTailPreview(JSON.stringify(row.tool_input))}
+                  <code className="block whitespace-normal break-all text-muted-foreground text-xs">
+                    {headTailPreview(JSON.stringify(row.tool_input), 60, 40)}
                   </code>
                 </TableCell>
                 <TableCell>

@@ -17,6 +17,7 @@ const SKIP_MIME = ["image/", "font/", "audio/", "video/", "application/octet-str
 let session = {
   capturing: false,
   tabId: null,
+  serverOrigin: "", // origin of the configured ARTEX server, never captured
   queue: [], // pending ExternalExchange objects
   requests: new Map(), // debugger requestId -> partial request info
   ingested: 0,
@@ -59,7 +60,7 @@ async function start() {
     return { ok: false, error: `attach failed: ${e.message}` };
   }
   await chrome.debugger.sendCommand({ tabId }, "Network.enable", {});
-  session = { ...session, capturing: true, tabId, queue: [], requests: new Map(), ingested: 0, failed: 0, lastError: "" };
+  session = { ...session, capturing: true, tabId, serverOrigin: originOf(serverUrl), queue: [], requests: new Map(), ingested: 0, failed: 0, lastError: "" };
   chrome.action.setBadgeText({ text: "REC" });
   chrome.action.setBadgeBackgroundColor({ color: "#c2410c" });
   await saveState();
@@ -81,6 +82,23 @@ async function stop() {
   chrome.action.setBadgeText({ text: "" });
   await saveState();
   return { ok: true };
+}
+
+// originOf returns the origin of url, or "" when it does not parse.
+function originOf(url) {
+  try {
+    return new URL(url).origin;
+  } catch (_) {
+    return "";
+  }
+}
+
+// ownServer reports whether url is a request to the ARTEX server this
+// extension pushes to: the operator's own console and API calls (carrying the
+// session token) are not target traffic and are never captured. The server
+// drops them too.
+function ownServer(url) {
+  return session.serverOrigin !== "" && originOf(url) === session.serverOrigin;
 }
 
 function skipBody(mimeType) {
@@ -169,6 +187,7 @@ async function flush() {
 chrome.debugger.onEvent.addListener((source, method, params) => {
   if (!session.capturing || !source.tabId || source.tabId !== session.tabId) return;
   if (method === "Network.requestWillBeSent") {
+    if (ownServer(params.request.url)) return;
     const postData = truncate(params.request.postData || "");
     if (!session.requests.has(params.requestId) && session.requests.size >= MAX_TRACKED) {
       const oldest = session.requests.keys().next().value;

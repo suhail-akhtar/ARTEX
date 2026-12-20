@@ -3,6 +3,8 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/traffic"
@@ -42,8 +44,16 @@ func (s *Server) ingestTraffic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ingested, failed := 0, 0
+	ingested, failed, skipped := 0, 0, 0
 	for _, e := range req.Exchanges {
+		// The extension captures everything its tab sends, so opening the
+		// ARTEX UI in a captured tab would store the panel's own API calls,
+		// session token included, where agents read traffic. Those are
+		// never stored.
+		if s.ownPanelExchange(r, e) {
+			skipped++
+			continue
+		}
 		e.RequestBody = truncateBody(e.RequestBody)
 		e.ResponseBody = truncateBody(e.ResponseBody)
 		if err := tr.RecordExternal(e); err != nil {
@@ -52,7 +62,37 @@ func (s *Server) ingestTraffic(w http.ResponseWriter, r *http.Request) {
 		}
 		ingested++
 	}
-	writeJSON(w, 200, map[string]any{"ingested": ingested, "failed": failed})
+	writeJSON(w, 200, map[string]any{"ingested": ingested, "failed": failed, "skipped": skipped})
+}
+
+// ownPanelExchange reports whether a captured exchange is a request to this
+// ARTEX panel: its URL names the host the ingest request itself reached, or
+// it carries a valid ARTEX session token.
+func (s *Server) ownPanelExchange(r *http.Request, e traffic.ExternalExchange) bool {
+	if u, err := url.Parse(strings.TrimSpace(e.URL)); err == nil && u.Host != "" && r.Host != "" {
+		if strings.EqualFold(hostWithPort(u.Host, u.Scheme), hostWithPort(r.Host, requestScheme(r))) {
+			return true
+		}
+	}
+	for name, value := range e.RequestHeaders {
+		if !strings.EqualFold(name, "Authorization") {
+			continue
+		}
+		scheme, token, ok := strings.Cut(strings.TrimSpace(value), " ")
+		if ok && strings.EqualFold(scheme, "Bearer") {
+			if _, valid := parseSessionJWT(strings.TrimSpace(token), s.jwtKey); valid {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func requestScheme(r *http.Request) string {
+	if r.TLS != nil {
+		return "https"
+	}
+	return "http"
 }
 
 func truncateBody(s string) string {

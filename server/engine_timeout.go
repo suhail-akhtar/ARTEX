@@ -211,17 +211,49 @@ func (e *Engine) startDeadlineCoordinator(ctx context.Context, t *Task) {
 		e.deleteMu.RUnlock()
 		return
 	}
-	if _, loaded := e.coordStarted.LoadOrStore(t.ID, true); loaded {
+	// The marker is taken under the timeout lock, the lock a finishing
+	// coordinator releases it under, so a start never sees the marker of a
+	// coordinator that is about to return.
+	tok := new(coordinatorToken)
+	mu := e.taskTimeoutMu(t.ID)
+	mu.Lock()
+	_, loaded := e.coordStarted.LoadOrStore(t.ID, tok)
+	mu.Unlock()
+	if loaded {
 		e.deleteMu.RUnlock()
 		return
 	}
 	rt := e.registerTaskRoutines(ctx, t.ID, 1)
 	e.deleteMu.RUnlock()
 	if rt == nil {
-		e.coordStarted.Delete(t.ID)
+		e.coordStarted.CompareAndDelete(t.ID, tok)
 		return
 	}
-	runTaskRoutine(rt, func(loopCtx context.Context) { e.deadlineCoordinator(loopCtx, t) })
+	runTaskRoutine(rt, func(loopCtx context.Context) { e.runDeadlineCoordinator(loopCtx, t, tok) })
+}
+
+// coordinatorToken marks the deadline coordinator that owns a task's
+// coordStarted entry.
+type coordinatorToken struct{ _ byte }
+
+// releaseCoordinator lets the coordinator owning tok return when nothing is
+// left for it to time out: the task is finished or has no limit. Checked
+// again under the timeout lock, it clears the marker there, so a later
+// revive, extension or new limit starts a fresh coordinator. It reports false
+// when the task was revived or given a limit in between; the coordinator then
+// keeps running.
+func (e *Engine) releaseCoordinator(t *Task, tok *coordinatorToken) bool {
+	mu := e.taskTimeoutMu(t.ID)
+	mu.Lock()
+	defer mu.Unlock()
+	finished := e.m != nil && isTerminalStatus(e.m.TaskStatus(t.ID))
+	if !finished && t.lifecycleSnapshot().TimeoutSeconds > 0 {
+		return false
+	}
+	if tok != nil {
+		e.coordStarted.CompareAndDelete(t.ID, tok)
+	}
+	return true
 }
 
 // deadlineCoordinator waits until the task's absolute deadline, then runs the settle
@@ -229,6 +261,10 @@ func (e *Engine) startDeadlineCoordinator(ctx context.Context, t *Task) {
 // is user-paused, and resuming credits the paused interval back onto deadline_at
 // (#1), so the deadline is re-read once the pause ends.
 func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
+	e.runDeadlineCoordinator(ctx, t, nil)
+}
+
+func (e *Engine) runDeadlineCoordinator(ctx context.Context, t *Task, tok *coordinatorToken) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -236,11 +272,19 @@ func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 		default:
 		}
 		if isTerminalStatus(e.m.TaskStatus(t.ID)) {
-			return // already finished (goals met / failed) — nothing to time out
+			// Already finished (goals met / failed): nothing to time out.
+			if e.releaseCoordinator(t, tok) {
+				return
+			}
+			continue
 		}
 		snap := t.lifecycleSnapshot()
 		if snap.TimeoutSeconds <= 0 {
-			return // the time limit was removed; nothing left to settle
+			// The time limit was removed: nothing left to settle.
+			if e.releaseCoordinator(t, tok) {
+				return
+			}
+			continue
 		}
 		// User pause only (lifecycle flag): Engine.IsPaused also covers the
 		// queue-admission and delete barriers, which do not freeze the budget.
@@ -269,7 +313,10 @@ func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 			continue
 		}
 		if !start {
-			return
+			if e.releaseCoordinator(t, tok) {
+				return
+			}
+			continue
 		}
 		e.settleTaskMarked(ctx, t, false)
 		return

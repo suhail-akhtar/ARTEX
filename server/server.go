@@ -430,9 +430,21 @@ func (s *Server) restoreTaskRuntimes() {
 	// FIFO. Paused loops remain idle; queued tasks are admitted below as slots allow.
 	for _, t := range m.List() {
 		lifecycle := t.lifecycleSnapshot()
-		if !lifecycle.Queued && !isTerminalStatus(lifecycle.Status) {
-			s.engine.Run(s.ctx, t)
+		if lifecycle.Queued || isTerminalStatus(lifecycle.Status) {
+			continue
 		}
+		// Shut down before goal decomposition finished: nothing persisted says
+		// so except the missing goals, and a bare Run would let the first round
+		// see no open goal and no intent and settle the task as done. Finish the
+		// bootstrap instead, as a resume would. A paused one stays idle, and its
+		// resume takes the same bootstrap path.
+		if s.resumeAdmissionMode(t) == "bootstrap" {
+			if !lifecycle.Paused {
+				s.startAdmittedTask(t, "bootstrap")
+			}
+			continue
+		}
+		s.engine.Run(s.ctx, t)
 	}
 }
 
@@ -1462,7 +1474,9 @@ func (s *Server) setActive(w http.ResponseWriter, r *http.Request) {
 	}
 	// resume the engine for the opened task (idempotent — no-op if already running).
 	// Queued tasks: only set active for viewing; the engine is not started (the concurrency cap holds, reconcile fills freed slots).
-	if t, ok := s.m.Task(req.ID); ok && !t.lifecycleSnapshot().Queued {
+	// A task still in goal decomposition is left to its bootstrap: a loop
+	// started now would settle it as done before its goals exist.
+	if t, ok := s.m.Task(req.ID); ok && !t.lifecycleSnapshot().Queued && s.resumeAdmissionMode(t) != "bootstrap" {
 		s.engine.Run(s.ctx, t)
 	}
 	writeJSON(w, 200, map[string]any{"active": req.ID})

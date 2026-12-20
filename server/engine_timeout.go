@@ -41,6 +41,20 @@ func (e *Engine) isSettling(taskID string) bool {
 	return b
 }
 
+// unmarkSettlingUnlessTerminal clears the settling mark of a task whose settle
+// sequence ended without a terminal state, so the run can go on and a later
+// check can settle it again.
+func (e *Engine) unmarkSettlingUnlessTerminal(t *Task) {
+	if e.m == nil || isTerminalStatus(e.m.TaskStatus(t.ID)) {
+		return
+	}
+	mu := e.taskTimeoutMu(t.ID)
+	mu.Lock()
+	e.settling.Delete(t.ID)
+	mu.Unlock()
+	log.Printf("[deadline] task %s settle sequence ended without a terminal state; settling cleared", t.ID)
+}
+
 // markSettling flips settling on; returns true only for the first caller.
 func (e *Engine) markSettling(taskID string) bool {
 	_, loaded := e.settling.LoadOrStore(taskID, true)
@@ -319,7 +333,14 @@ func (e *Engine) runDeadlineCoordinator(ctx context.Context, t *Task, tok *coord
 			continue
 		}
 		e.settleTaskMarked(ctx, t, false)
-		return
+		if e.m == nil || isTerminalStatus(e.m.TaskStatus(t.ID)) {
+			return
+		}
+		// The sequence stopped short, for example while a delete that then
+		// aborted held the task: the deadline still stands, so try again.
+		if sleepCtx(ctx, deadlinePollInterval) {
+			return
+		}
 	}
 }
 
@@ -373,6 +394,11 @@ func (e *Engine) settleTask(ctx context.Context, t *Task, budget bool) {
 }
 
 func (e *Engine) settleTaskMarked(ctx context.Context, t *Task, budget bool) {
+	// A sequence that stops short of a terminal state (shutdown, a delete in
+	// progress, a failed write) must not leave the settling mark behind: every
+	// worker, planner round, resume and timeout change refuses a settling task,
+	// so the task would look running and do nothing until a restart.
+	defer e.unmarkSettlingUnlessTerminal(t)
 	if budget {
 		log.Printf("[budget] task %s run budget exhausted, entering the settle sequence", t.ID)
 	} else {

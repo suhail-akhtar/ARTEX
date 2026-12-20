@@ -2497,14 +2497,17 @@ func (t *Task) hasPendingOOB() bool {
 	return false
 }
 
-// drainTriggersIfNoOOB atomically clears pending triggers and returns true
-// unless an asynchronous oob_callback trigger is queued, in which case all
-// pending triggers are preserved and it returns false.
-func (t *Task) drainTriggersIfNoOOB() bool {
+// drainRoutineTriggers atomically clears pending triggers and returns true
+// when every one is routine worker traffic (an intent finished, a finding was
+// recorded), which the next real round reads from the graph anyway. When any
+// other trigger is queued, an asynchronous oob_callback or anything the
+// operator did (a goal edit, a hint, a cancelled intent), all pending triggers
+// are preserved and it returns false, so the round runs and the planner is told.
+func (t *Task) drainRoutineTriggers() bool {
 	t.trigMu.Lock()
 	defer t.trigMu.Unlock()
 	for _, ev := range t.pendingTriggers {
-		if ev.Kind == "oob_callback" {
+		if ev.Kind != "done" && ev.Kind != "finding" {
 			return false
 		}
 	}

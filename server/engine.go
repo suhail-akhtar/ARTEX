@@ -1279,11 +1279,12 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		}
 		// quiet-mode (#79): an edge round is redundant while work is in flight
 		// and the open-goal set is unchanged since the last completed round —
-		// there is no new decision for the plan to make. Drain the triggers so
-		// they do not accumulate and let the heartbeat supervise; the next edge
-		// after a goal opens or closes, or once the frontier drains and all
-		// workers are idle, plans for real.
-		if src == "edge" && t.planQuietMode() && e.quietSkipEdge(t) && t.drainTriggersIfNoOOB() {
+		// there is no new decision for the plan to make. Drain the routine
+		// triggers so they do not accumulate and let the heartbeat supervise; the
+		// next edge after a goal opens or closes, or once the frontier drains and
+		// all workers are idle, plans for real. An OOB callback or an operator
+		// trigger (goal edit, hint, cancel) is never drained here: it plans now.
+		if src == "edge" && t.planQuietMode() && e.quietSkipEdge(t) && t.drainRoutineTriggers() {
 			log.Printf("[planner] task %s quiet: work in flight, goals unchanged, edge round skipped", t.ID)
 			return
 		}

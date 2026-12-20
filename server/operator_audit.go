@@ -32,6 +32,7 @@ var auditSkip = map[string]bool{
 	"POST /api/llm/policy":    true, // previews a policy
 	// Chat input is recorded in its conversation; what the assistant then
 	// changes is recorded on its own.
+	"POST /api/conversations":               true,
 	"POST /api/conversations/{id}/messages": true,
 	"POST /api/chat/upload":                 true,
 }

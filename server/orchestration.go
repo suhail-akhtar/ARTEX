@@ -44,7 +44,8 @@ func (s *Server) hostTools(ctx context.Context) ([]actool.CoreTool, map[string][
 	tools := append(s.m.HostTools(), s.orchestrationTools()...)
 	tools = append(tools, s.dnslogTool())
 	tools = append(tools, s.findingRetestTools()...)
-	tools = append(tools, s.platformTools()...) // platform operation tools (create/edit skills/tools/MCP, for Auto)
+	tools = append(tools, s.platformTools()...)  // platform operation tools (create/edit skills/tools/MCP, for Auto)
+	tools = append(tools, s.assistantTools()...) // the assistant's app-wide reads, navigation and proposals (Auto)
 	if agent.SandboxContextMissing(ctx) {
 		return tools, nil
 	}
@@ -614,6 +615,10 @@ func (s *Server) seedOrchestrationTools() {
 		}
 		_ = s.m.PG().SeedTool(t.Name(), t.Description(), schema, bindings)
 	}
+	for _, t := range s.assistantTools() {
+		schema, _ := json.Marshal(t.InputSchema())
+		_ = s.m.PG().SeedTool(t.Name(), t.Description(), schema, autoAgents)
+	}
 	s.refreshBuiltinToolSchemas()
 	s.seedAutoDefaultBindings()
 	s.seedAutoGoalConstraintBindings()
@@ -629,7 +634,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.unbindGoalMetDefault()
 	s.reseedGoalsPrompt()             // goals prompt gains the "extract operation constraints" step → old DBs append a new default version (one-time)
 	s.reseedMainAgentPrompt()         // mainagent prompt updated to orchestration-only (no shell/file/HTTP tools) → old DBs append a new default version (one-time)
-	s.reseedAutoPrompt()              // auto prompt hardened with explicit spawn_task(seed_first_intent=true) dispatch rules (one-time)
+	s.reseedAutoPrompt()              // auto prompt: assistant reads, steering and proposals, plus spawn_task(seed_first_intent=true) dispatch (one-time)
 	s.reseedPlannerPrompt()           // planner prompt: rewrites the "zero intents" justification rules + adds quantitative acceptance checks (one-time)
 	s.reseedWorkerPrompt()            // worker prompt: evidence quotes output lines only, the command goes in detail (one-time)
 	s.seedReporterAgent()             // seeds the "report writer" agent + tool bindings + finding trigger (one-time)
@@ -856,30 +861,13 @@ func (s *Server) reseedMainAgentPrompt() {
 	log.Printf("[prompts] mainagent prompt: appended a new default version (orchestration-only rules, one-time)")
 }
 
-// reseedAutoPrompt refreshes the Auto agent prompt to the hardened orchestration
-// default on existing DBs (once per flag; old versions remain in prompt history).
+// reseedAutoPrompt refreshes the Auto agent prompt to the code default on
+// existing DBs (once per flag; old versions remain in prompt history). Bump the
+// flag whenever the default changes materially.
 func (s *Server) reseedAutoPrompt() {
-	const flag = "auto_prompt_orchestrator_v1"
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
-		return
-	}
-	defer func() { _ = s.m.pg.SetSetting(flag, "true") }()
-	a, err := s.m.pg.GetAgentByKey("auto")
-	if err != nil || a == nil {
-		return
-	}
-	tmpl := agent.BuiltinPromptSeeds()["auto"]
-	if tmpl == "" {
-		return
-	}
-	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
-		return
-	}
-	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
-		log.Printf("[prompts] failed to refresh auto prompt to the new default: %v", err)
-		return
-	}
-	log.Printf("[prompts] auto prompt: appended a new default version (explicit dispatch rules, one-time)")
+	reseedPromptDefault(s.m.pg, "auto", "auto_prompt_assistant_v2",
+		"[prompts] failed to refresh auto prompt to the new default: %v",
+		"[prompts] auto prompt: appended a new default version (assistant tools and proposals, one-time)")
 }
 
 // promptReseedStore is the subset of *db.DB used by the default-prompt

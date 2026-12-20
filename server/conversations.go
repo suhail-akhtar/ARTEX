@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -423,6 +424,7 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 	var req struct {
 		Message     string           `json:"message"`
 		Attachments []chatAttachment `json:"attachments,omitempty"` // files uploaded via method 1 (paths relative to the conversation working dir)
+		Page        *chatPageContext `json:"page,omitempty"`        // the console page the message was sent from (assistant dock)
 	}
 	if err := decode(w, r, &req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -484,6 +486,10 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 	// conv-<id>/), matching chatUpload's landing dir and agent/chat.go's sessionWorkDir
 	// — busyKey == convBusyKey(c.ID) == "conv-<id>" == that session id.
 	baseDir := filepath.Join(s.m.dir, "sessions", busyKey)
+	if req.Page != nil && c.AgentKey == assistantAgentKey {
+		req.Page.sanitize()
+		s.assistantTurns.setPage(c.ID, *req.Page)
+	}
 	s.runConversation(c, composeAgentMessage(agentMessage, req.Attachments, baseDir), busyKey, msg)
 	writeJSON(w, 202, map[string]any{"status": "accepted"})
 }
@@ -602,9 +608,28 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 		webSearch = a.WebSearch
 	}
 	sessionID := s.convBusyKey(c.ID) // "conv-<id>" transcript session
+	// The assistant's state-changing tool calls go to the operator action log;
+	// a call is recorded when its result arrives, with the input it was given.
+	toolInputs := map[string]json.RawMessage{}
 	emit := func(rec db.Activity) {
 		if _, err := pg.AppendConvActivity(c.ID, rec); err != nil {
 			log.Printf("[conv %d] append activity failed: %v", c.ID, err)
+		}
+		if c.AgentKey != assistantAgentKey {
+			return
+		}
+		switch rec.Kind {
+		case "tool_use":
+			if _, ok := assistantActionTools[rec.Tool]; ok {
+				toolInputs[rec.ToolUseID] = json.RawMessage(rec.Detail)
+			}
+		case "tool_result":
+			if in, ok := toolInputs[rec.ToolUseID]; ok {
+				delete(toolInputs, rec.ToolUseID)
+				if !rec.IsError {
+					s.recordAssistantAction(c.ID, rec.Tool, in, rec.Detail)
+				}
+			}
 		}
 	}
 	// Approval scope of this turn's tool calls for the target gate (chat and retester).
@@ -620,6 +645,12 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 		WaitBound:      intercept.DefaultTargetWaitBound,
 		Interceptor:    s.m.interceptor,
 	})
+	if c.AgentKey == assistantAgentKey {
+		// The assistant sees the platform as it is now, the page the operator
+		// has open and the fate of its proposals, before every turn.
+		page, since := s.assistantTurns.begin(c.ID)
+		gctx = agent.WithChatReminder(gctx, func() string { return s.assistantTurnContext(ctx, convID, page, since) })
+	}
 	// On a manual stop ctx is cancelled; Chat already emits a clean "stopped by the user"
 	// step, so skip the raw-error entry — only surface genuine failures.
 	if _, err := ca.Chat(gctx, c.AgentKey, sessionID, msg, maxTurns, maxDuration, webSearch, emit); err != nil {

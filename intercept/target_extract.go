@@ -43,6 +43,12 @@ var noTargetTools = strSet(
 	"get_finding_retest_context", "record_finding_retest_result",
 	"set_finding_status",
 	"delete_assets_by_host", "create_skill", "update_skill_file",
+	// the assistant (server/assistant_tools.go): reads of the platform, a
+	// console link, notes, and proposals that only store an API call for an
+	// operator to confirm; work started by a confirmed call meets the gate there
+	"get_app_state", "list_attention", "search_platform", "list_recent_actions", "navigate", "forget_note",
+	"propose_start_engagement", "propose_resume_task", "propose_extend_task", "propose_rerun_worker",
+	"propose_retest_finding", "propose_worker_reply", "propose_approval_decision", "propose_scope", "propose_remember",
 	// local static analysis: inputs are paths, job ids and filters, never a connection
 	"ghidra_status", "ghidra_analyze", "ghidra_job", "ghidra_functions",
 	"ghidra_decompile", "ghidra_strings", "ghidra_attack_surface",

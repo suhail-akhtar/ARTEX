@@ -55,6 +55,8 @@ type Server struct {
 	// internalAPI is the secured /api handler chain, for replaying a confirmed
 	// assistant proposal as the confirming operator (dispatchAsOperator).
 	internalAPI atomic.Value
+	// assistantTurns carries the page context into the next assistant turn.
+	assistantTurns assistantTurnState
 
 	dreamer       *dreamerService
 	dnslogService dnslogService
@@ -1057,6 +1059,9 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/assistant/proposals/{id}/dismiss", perm.Authenticated, s.dismissProposal)
 	s.handle(mux, "GET /api/assistant/actions", perm.Authenticated, s.listOperatorActions)
 	s.handle(mux, "POST /api/assistant/actions/{id}/undo", perm.Authenticated, s.undoOperatorAction)
+	s.handle(mux, "GET /api/assistant/notes", perm.Authenticated, s.listAssistantNotes)
+	s.handle(mux, "POST /api/assistant/notes", perm.Authenticated, s.addAssistantNote)
+	s.handle(mux, "DELETE /api/assistant/notes/{id}", perm.Authenticated, s.deleteAssistantNote)
 	s.handle(mux, "GET /api/exploration/activity/{seq}", perm.Authenticated, s.activityDetail)
 	s.handle(mux, "GET /api/exploration/tokens", perm.Authenticated, s.tokenStats)
 	s.handle(mux, "GET /api/tokens/daily", perm.Authenticated, s.tokenDailyStats)

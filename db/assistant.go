@@ -7,8 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/stdlib"
 )
@@ -572,4 +575,207 @@ func (d *DB) FindingCountsByTask(ctx context.Context, taskIDs []int64) (map[int6
 		out[id] = n
 	}
 	return out, rows.Err()
+}
+
+// SearchHit is one match of SearchPlatform.
+type SearchHit struct {
+	Kind     string `json:"kind"` // task | finding | conversation
+	ID       int64  `json:"id"`
+	TaskID   *int64 `json:"task_id,omitempty"`
+	Title    string `json:"title"`
+	Status   string `json:"status,omitempty"`
+	Severity string `json:"severity,omitempty"`
+}
+
+// SearchPlatform finds engagements, findings and conversations whose name,
+// description or title contains q (case-insensitive), newest first. A numeric
+// q also matches that id of each kind.
+func (d *DB) SearchPlatform(ctx context.Context, q string, limit int) ([]SearchHit, error) {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return []SearchHit{}, nil
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
+	var id int64
+	if n, err := strconv.ParseInt(q, 10, 64); err == nil {
+		id = n
+	}
+	rows, err := d.QueryContext(ctx, `
+(SELECT 'task', t.id, NULL::bigint, COALESCE(NULLIF(t.name, ''), t.description), t.status, '', t.created_at
+   FROM tasks t WHERE t.id = $3 OR t.name ILIKE $1 OR t.description ILIKE $1 ORDER BY t.id DESC LIMIT $2)
+UNION ALL
+(SELECT 'finding', f.id, f.task_id, COALESCE(NULLIF(f.name, ''), f.vulnclass), f.status, lower(f.severity), f.created_at
+   FROM findings f WHERE f.id = $3 OR f.name ILIKE $1 OR f.vulnclass ILIKE $1 ORDER BY f.id DESC LIMIT $2)
+UNION ALL
+(SELECT 'conversation', c.id, NULL::bigint, c.title, c.origin, '', c.created_at
+   FROM conversations c WHERE c.id = $3 OR c.title ILIKE $1 ORDER BY c.id DESC LIMIT $2)`, like, limit, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SearchHit{}
+	for rows.Next() {
+		var h SearchHit
+		var created time.Time
+		if err := rows.Scan(&h.Kind, &h.ID, &h.TaskID, &h.Title, &h.Status, &h.Severity, &created); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// AssistantNote is one thing the operator asked the assistant to remember.
+type AssistantNote struct {
+	ID        int64     `json:"id"`
+	Text      string    `json:"text"`
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// AssistantNotesKey is the settings key holding the operator's notes.
+const AssistantNotesKey = "assistant_notes"
+
+// MaxAssistantNotes and MaxAssistantNoteRunes bound what is given to the
+// assistant on every turn.
+const (
+	MaxAssistantNotes     = 40
+	MaxAssistantNoteRunes = 300
+)
+
+func (d *DB) AssistantNotes() ([]AssistantNote, error) {
+	raw, ok, err := d.GetSetting(AssistantNotesKey)
+	if err != nil || !ok || strings.TrimSpace(raw) == "" {
+		return []AssistantNote{}, err
+	}
+	var notes []AssistantNote
+	if err := json.Unmarshal([]byte(raw), &notes); err != nil {
+		return []AssistantNote{}, nil
+	}
+	return notes, nil
+}
+
+// assistantNotesMu serialises read-modify-write of the notes setting.
+var assistantNotesMu sync.Mutex
+
+// AddAssistantNote stores a note, dropping the oldest past the cap.
+func (d *DB) AddAssistantNote(text, by string) (AssistantNote, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return AssistantNote{}, errors.New("note is empty")
+	}
+	if utf8.RuneCountInString(text) > MaxAssistantNoteRunes {
+		return AssistantNote{}, fmt.Errorf("note is longer than %d characters", MaxAssistantNoteRunes)
+	}
+	assistantNotesMu.Lock()
+	defer assistantNotesMu.Unlock()
+	notes, err := d.AssistantNotes()
+	if err != nil {
+		return AssistantNote{}, err
+	}
+	var next int64 = 1
+	for _, n := range notes {
+		if n.ID >= next {
+			next = n.ID + 1
+		}
+	}
+	note := AssistantNote{ID: next, Text: text, CreatedBy: by, CreatedAt: time.Now().UTC()}
+	notes = append(notes, note)
+	if len(notes) > MaxAssistantNotes {
+		notes = notes[len(notes)-MaxAssistantNotes:]
+	}
+	raw, _ := json.Marshal(notes)
+	return note, d.SetSetting(AssistantNotesKey, string(raw))
+}
+
+// DeleteAssistantNote removes a note; false when there is no such note.
+func (d *DB) DeleteAssistantNote(id int64) (bool, error) {
+	assistantNotesMu.Lock()
+	defer assistantNotesMu.Unlock()
+	notes, err := d.AssistantNotes()
+	if err != nil {
+		return false, err
+	}
+	kept := notes[:0]
+	found := false
+	for _, n := range notes {
+		if n.ID == id {
+			found = true
+			continue
+		}
+		kept = append(kept, n)
+	}
+	if !found {
+		return false, nil
+	}
+	raw, _ := json.Marshal(kept)
+	return true, d.SetSetting(AssistantNotesKey, string(raw))
+}
+
+// LastConversationAnswer returns the last text the agent wrote in a
+// conversation after activity afterID ("" when it wrote none).
+func (d *DB) LastConversationAnswer(convID int64, worker string, afterID int64) (string, error) {
+	var text sql.NullString
+	err := d.QueryRow(`SELECT COALESCE(NULLIF(detail, ''), summary) FROM conversation_activities
+WHERE conversation_id=$1 AND id>$2 AND kind='text' AND NOT is_error AND COALESCE(worker, '')=$3
+ORDER BY id DESC LIMIT 1`, convID, afterID, worker).Scan(&text)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return text.String, err
+}
+
+// TaskMention is what a @[task#id] reference gives the assistant.
+type TaskMention struct {
+	ID          int64          `json:"id"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Goal        string         `json:"goal"`
+	Status      string         `json:"status"`
+	Paused      bool           `json:"paused"`
+	Turbo       bool           `json:"turbo"`
+	TargetGate  bool           `json:"target_gate"`
+	CreatedAt   time.Time      `json:"created_at"`
+	Intents     map[string]int `json:"intents_by_state"`
+	Findings    map[string]int `json:"findings_by_severity"`
+}
+
+// TaskMentionSnapshot reads one task for a mention (nil when absent).
+func (d *DB) TaskMentionSnapshot(id int64) (*TaskMention, error) {
+	var m TaskMention
+	var expID int64
+	err := d.QueryRow(`SELECT id, name, description, goal, status, paused, turbo, target_gate, created_at, exploration_id
+FROM tasks WHERE id=$1`, id).Scan(&m.ID, &m.Name, &m.Description, &m.Goal, &m.Status, &m.Paused, &m.Turbo, &m.TargetGate, &m.CreatedAt, &expID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	intents, err := d.IntentStateCounts(context.Background(), []int64{expID})
+	if err != nil {
+		return nil, err
+	}
+	m.Intents = intents[expID]
+	if m.Intents == nil {
+		m.Intents = map[string]int{}
+	}
+	m.Findings = map[string]int{}
+	rows, err := d.Query(`SELECT lower(severity), count(*) FROM findings WHERE task_id=$1 GROUP BY 1`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sev string
+		var n int
+		if err := rows.Scan(&sev, &n); err != nil {
+			return nil, err
+		}
+		m.Findings[sev] = n
+	}
+	return &m, rows.Err()
 }

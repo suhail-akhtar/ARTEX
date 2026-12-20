@@ -23,13 +23,17 @@ import (
 const operatorActionRetention = 90 * 24 * time.Hour
 
 // auditSkip lists route patterns that are not recorded: high-frequency input
-// (the shared browser forwards every mouse move) and requests that change no
-// platform state.
+// (the shared browser forwards every mouse move), requests that change no
+// platform state, and chat messages.
 var auditSkip = map[string]bool{
-	"POST /api/browser/input":   true,
-	"POST /api/chat/mentions":   true,
-	"POST /api/llm/test":        true,
-	"POST /api/proxy-pool/test": true,
+	"POST /api/browser/input": true,
+	"POST /api/llm/test":      true,
+	"POST /api/llm/models":    true, // lists a provider's models
+	"POST /api/llm/policy":    true, // previews a policy
+	// Chat input is recorded in its conversation; what the assistant then
+	// changes is recorded on its own.
+	"POST /api/conversations/{id}/messages": true,
+	"POST /api/chat/upload":                 true,
 }
 
 type statusWriter struct {
@@ -73,7 +77,7 @@ func (s *Server) recordOperatorActions(mux *apiMux, next http.Handler) http.Hand
 			return
 		}
 		_, pattern := mux.Handler(r)
-		if pattern == "" || auditSkip[pattern] || strings.HasPrefix(r.URL.Path, "/api/auth/") || s.m.pg == nil {
+		if pattern == "" || auditSkip[pattern] || strings.HasPrefix(r.URL.Path, "/api/auth/") || s.m == nil || s.m.pg == nil {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -121,11 +125,9 @@ var assistantActionTools = map[string]string{
 	"add_task_hint":     "Added a hint to engagement",
 	"set_goals":         "Changed the goals of engagement",
 	"set_constraints":   "Changed the constraints of engagement",
-	"extend_task":       "Extended the time limit of engagement",
 	"insert_assets":     "Registered assets",
 	"add_company_scope": "Added company scope",
-	"remember":          "Remembered a preference",
-	"forget":            "Forgot a preference",
+	"forget_note":       "Forgot an operator note",
 }
 
 // recordAssistantAction logs one completed assistant tool call that changed

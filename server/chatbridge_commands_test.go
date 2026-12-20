@@ -70,11 +70,17 @@ func TestChatBridgeTaskCommands(t *testing.T) {
 	ctx := context.Background()
 
 	// Nothing selected yet: commands that need a task say how to pick one,
-	// and plain text is not sent anywhere.
-	for _, name := range []string{"task", "pause", "findings", ""} {
+	// and plain text goes to the assistant (here without a model: it says so).
+	for _, name := range []string{"task", "pause", "findings"} {
 		if got := runBridgeCommand(t, s, name, ""); got != bridgeNoTaskReply {
 			t.Fatalf("/%s without a task = %q", name, got)
 		}
+	}
+	if got := runBridgeCommand(t, s, "", "what needs me?"); !strings.Contains(got, "assistant") {
+		t.Fatalf("plain text without a task = %q", got)
+	}
+	if got := runBridgeCommand(t, s, "ask", ""); !strings.Contains(got, "/ask") {
+		t.Fatalf("/ask without a question = %q", got)
 	}
 
 	// The task is unnamed: with excerpts off its description stays in ARTEX.

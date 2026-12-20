@@ -44,8 +44,9 @@ var proposalKinds = map[string]proposalKind{
 	"message_worker": {Method: "POST", Path: regexp.MustCompile(`^/api/tasks/[0-9]+/intents/[0-9]+/messages$`), Editable: []string{"message"}},
 	// Decisions only an operator makes.
 	"decide_approval":    {Method: "POST", Path: regexp.MustCompile(`^/api/intercept/pending/[0-9]+/decide$`)},
-	"approve_scope":      {Method: "POST", Path: regexp.MustCompile(`^/api/tasks/[0-9]+/scope$`)},
-	"set_finding_status": {Method: "POST", Path: regexp.MustCompile(`^/api/exploration/findings/bulk-status$`)},
+	"approve_scope":   {Method: "POST", Path: regexp.MustCompile(`^/api/tasks/[0-9]+/scope$`)},
+	"extend_task":     {Method: "POST", Path: regexp.MustCompile(`^/api/tasks/[0-9]+/extend$`)},
+	"remember":        {Method: "POST", Path: regexp.MustCompile(`^/api/assistant/notes$`), Editable: []string{"text"}},
 }
 
 // proposalOriginHeader marks a request replayed from a confirmed proposal, so
@@ -81,12 +82,18 @@ func (s *Server) createProposal(ctx context.Context, kind, title, summary string
 }
 
 // proposalCard is the tool result of a proposing tool. The chat renders it as
-// a card with Confirm / Dismiss; the model reads the note.
+// a card with Confirm / Dismiss; the model reads the note. Card and id come
+// first, so the one-line summary stored with the result carries them.
 func proposalCard(p *db.AssistantProposal) string {
-	b, _ := json.Marshal(map[string]any{
-		"card": "proposal", "proposal_id": p.ID, "kind": p.Kind, "title": p.Title, "summary": p.Summary,
-		"note": "Proposal created. Nothing has run: the operator sees a card and decides. Tell them briefly what you proposed and why; do not ask them to type a confirmation.",
-	})
+	b, _ := json.Marshal(struct {
+		Card       string `json:"card"`
+		ProposalID int64  `json:"proposal_id"`
+		Kind       string `json:"kind"`
+		Title      string `json:"title"`
+		Summary    string `json:"summary,omitempty"`
+		Note       string `json:"note"`
+	}{"proposal", p.ID, p.Kind, p.Title, p.Summary,
+		"Proposal created. Nothing has run: the operator sees a card and decides. Tell them briefly what you proposed and why; do not ask them to type a confirmation."})
 	return string(b)
 }
 

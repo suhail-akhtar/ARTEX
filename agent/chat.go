@@ -211,6 +211,20 @@ func sessionDirInside(workDir, sessionWorkDir string) bool {
 // but each agent decides on/off). emit receives each execution step (thinking /
 // tool_use / tool_result / text / result), tagged with the agent key as the
 // worker lane.
+type chatReminderKey struct{}
+
+// WithChatReminder attaches fn to a chat turn: its text is given to the model
+// with every request of the turn, after the system prompt, and is never written
+// to the transcript. fn is called once when the turn starts.
+func WithChatReminder(ctx context.Context, fn func() string) context.Context {
+	return context.WithValue(ctx, chatReminderKey{}, fn)
+}
+
+func chatReminderFrom(ctx context.Context) func() string {
+	fn, _ := ctx.Value(chatReminderKey{}).(func() string)
+	return fn
+}
+
 func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message string, maxTurns int, maxDuration time.Duration, webSearch bool, emit func(db.Activity)) (string, error) {
 	// gate the global web-search opts by this agent's own flag (reporter is always read-only).
 	ws := c.webSearch
@@ -309,6 +323,9 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	}
 	if c.guard != nil {
 		opts.Hooks = c.guard.Hooks()
+	}
+	if fn := chatReminderFrom(ctx); fn != nil {
+		opts.SystemReminderFunc = fn
 	}
 	opts.Hooks = SpillHooks(opts.Hooks, opts.ToolOutputDir)
 	// The session id is the provider-side identity (session header, usage metering)

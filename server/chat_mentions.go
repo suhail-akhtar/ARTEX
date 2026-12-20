@@ -17,9 +17,9 @@ const maxChatMentions = 10
 
 // The visible token survives drafts, uploads, retries and conversation history.
 // Labels are only for display: the server trusts only the type and numeric ID.
-var chatMentionPattern = regexp.MustCompile(`@\[(finding|asset|company|endpoint|IP|app|domain|subdomain|service)#([0-9]+)(?: [^\]\r\n]*)?\]`)
+var chatMentionPattern = regexp.MustCompile(`@\[(task|finding|asset|company|endpoint|IP|app|domain|subdomain|service)#([0-9]+)(?: [^\]\r\n]*)?\]`)
 var chatMentionKinds = map[string]string{
-	"finding": "finding", "asset": "asset", "company": "company", "endpoint": "endpoint",
+	"task": "task", "finding": "finding", "asset": "asset", "company": "company", "endpoint": "endpoint",
 	"IP": "ip", "app": "app", "domain": "root_domain", "subdomain": "subdomain", "service": "service",
 }
 
@@ -138,6 +138,12 @@ func composeChatMentionMessage(pg *db.DB, message string) (string, error) {
 
 func loadChatMention(pg *db.DB, ref chatMentionRef) (any, error) {
 	switch ref.Kind {
+	case "task":
+		snap, err := pg.TaskMentionSnapshot(ref.ID)
+		if err != nil || snap == nil {
+			return nil, err
+		}
+		return map[string]any{"task": snap}, nil
 	case "finding":
 		f, err := pg.GetFinding(ref.ID)
 		if err != nil || f == nil {

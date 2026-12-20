@@ -34,7 +34,7 @@ type chatMentionCursor struct {
 
 func ValidChatMentionKind(kind string) bool {
 	switch kind {
-	case "finding", "company", "asset", "endpoint", "ip", "app", "root_domain", "subdomain", "service":
+	case "task", "finding", "company", "asset", "endpoint", "ip", "app", "root_domain", "subdomain", "service":
 		return true
 	}
 	return false
@@ -68,6 +68,13 @@ func (d *DB) SearchChatMentionsPage(ctx context.Context, kind, query, cursor str
 	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(query) + "%"
 	rows, err := d.QueryContext(ctx, `
 SELECT kind, id, left(label, 160), left(description, 240) FROM (
+ (SELECT 'task' AS kind, id, COALESCE(NULLIF(name,''), description) AS label,
+         concat_ws(' · ', status, left(goal, 160)) AS description
+  FROM tasks WHERE ($1='' OR $1='task') AND
+    ($2='' OR id::text=$2 OR concat_ws(' ',name,description,goal) ILIKE $3)
+    AND ($4::bigint=0 OR (id::text=$2)<$6 OR ((id::text=$2)=$6 AND (id<$4 OR (id=$4 AND 'task'>$5))))
+  ORDER BY (id::text=$2) DESC, id DESC LIMIT 21)
+ UNION ALL
  (SELECT 'finding' AS kind, id, COALESCE(NULLIF(name,''), vulnclass) AS label,
          concat_ws(' · ', severity, status, left(summary, 160)) AS description
   FROM findings WHERE ($1='' OR $1='finding') AND

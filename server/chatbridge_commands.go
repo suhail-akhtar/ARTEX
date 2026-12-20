@@ -50,11 +50,12 @@ func (s *Server) chatBridgeHandlers(kind string) chatBridgeHandlerSet {
 		chatbridge.Command{Name: "pause", Usage: "[id]", Summary: "pause the task", Run: s.bridgePause},
 		chatbridge.Command{Name: "resume", Usage: "[id]", Summary: "resume the task", Run: s.bridgeResume},
 		chatbridge.Command{Name: "findings", Usage: "[id]", Summary: "the task's findings, most severe first", Run: s.bridgeFindings},
+		chatbridge.Command{Name: "ask", Usage: "<question>", Summary: "ask the assistant about anything in ARTEX", Run: s.bridgeAsk},
 	)
 	return chatBridgeHandlerSet{Commands: cmds, Text: s.bridgeText, Callback: s.bridgeApprovalPress}
 }
 
-const bridgeNoTaskReply = "No task selected. Send /tasks to see the tasks, then /task <id>. After that, messages without a slash go to that task's main agent."
+const bridgeNoTaskReply = "No task selected. Send /tasks to see the tasks, then /task <id>. After that, messages without a slash go to that task's main agent; until then they go to the assistant (or use /ask)."
 
 // bridgeTaskFor resolves the task a command acts on: the id in arg, or the
 // task the chat selected. It returns the task or the reply to send instead.
@@ -220,10 +221,14 @@ func (s *Server) bridgeFindings(ctx context.Context, req chatbridge.Request) str
 }
 
 // bridgeText sends a message without a slash to the main agent of the chat's
-// task. The answer comes later; it is relayed by bridgeRelayAnswer.
+// task, or to the assistant when the chat has no task selected. The answer
+// comes later; it is relayed by bridgeRelayAnswer or bridgeRelayAssistant.
 func (s *Server) bridgeText(ctx context.Context, req chatbridge.Request) string {
 	t, reply := s.bridgeTaskFor(ctx, req, "")
 	if t == nil {
+		if reply == bridgeNoTaskReply {
+			return s.bridgeAssistant(ctx, req, req.Args)
+		}
 		return reply
 	}
 	agentMessage, err := composeChatMentionMessage(s.m.pg, req.Args)

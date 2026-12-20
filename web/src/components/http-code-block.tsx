@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
+import { jsonTokens, markupTags } from "@/lib/http-highlight";
 import { httpStatusTone } from "@/lib/status";
 import { cn, copyText } from "@/lib/utils";
 
@@ -54,7 +55,7 @@ function HeaderLine({ line }: { line: string }) {
 
 export function JsonBody({ body }: { body: string }) {
   const parts: React.ReactNode[] = [];
-  const tokens = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  const tokens = jsonTokens();
   let cursor = 0;
   for (const match of body.matchAll(tokens)) {
     const index = match.index ?? 0;
@@ -75,7 +76,7 @@ export function JsonBody({ body }: { body: string }) {
 
 export function MarkupBody({ body }: { body: string }) {
   const parts: React.ReactNode[] = [];
-  const tags = /<\/?[A-Za-z][^>]*>|<!--[\s\S]*?-->/g;
+  const tags = markupTags();
   let cursor = 0;
   for (const match of body.matchAll(tags)) {
     const index = match.index ?? 0;

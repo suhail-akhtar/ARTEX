@@ -40,6 +40,16 @@ func commandFilter(expID *int64, q string) (string, []any, int) {
 	return where, args, argN
 }
 
+// toolResultOfUse selects the tool_result paired with tool_use row u: the first
+// result after it with the same tool_use_id, in the same exploration and from
+// the same worker. A tool_use_id alone is not unique: the Bedrock gateway
+// numbers the calls of every turn tool_0, tool_1, ... when the provider sends
+// no ids, so a join on the id alone multiplied rows across turns and tasks.
+const toolResultOfUse = `SELECT r.detail, r.is_error FROM activity r
+WHERE r.exploration_id = u.exploration_id AND r.tool_use_id = u.tool_use_id AND u.tool_use_id <> ''
+  AND r.kind = 'tool_result' AND r.id > u.id AND COALESCE(r.worker,'') = COALESCE(u.worker,'')
+ORDER BY r.id LIMIT 1`
+
 // ToolStat is one tool's execution tally for the usage summary.
 type ToolStat struct {
 	Tool   string `json:"tool"`
@@ -57,7 +67,7 @@ func (d *DB) ToolStats(expID *int64, q string) ([]ToolStat, error) {
 SELECT COALESCE(NULLIF(u.tool,''),'-') AS tool, COUNT(*) AS total,
        COUNT(*) FILTER (WHERE COALESCE(r.is_error,false)) AS errors
 FROM activity u
-LEFT JOIN activity r ON r.tool_use_id = u.tool_use_id AND r.kind = 'tool_result'
+LEFT JOIN LATERAL (`+toolResultOfUse+`) r ON TRUE
 `+where+`
 GROUP BY 1
 ORDER BY total DESC, tool ASC`, args...)
@@ -103,7 +113,7 @@ func (d *DB) ListCommands(expID *int64, q string, page, size int) ([]CommandReco
 SELECT u.id, u.exploration_id, COALESCE(u.worker,''), COALESCE(u.tool,''), COALESCE(u.detail,''),
        COALESCE(r.detail,''), COALESCE(r.is_error, false), u.created_at
 FROM activity u
-LEFT JOIN activity r ON r.tool_use_id = u.tool_use_id AND r.kind = 'tool_result'
+LEFT JOIN LATERAL (`+toolResultOfUse+`) r ON TRUE
 ` + where + `
 ORDER BY u.id DESC
 LIMIT $` + fmt.Sprintf("%d", argN) + ` OFFSET $` + fmt.Sprintf("%d", argN+1)

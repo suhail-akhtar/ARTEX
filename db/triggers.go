@@ -304,7 +304,9 @@ func scanTaskRowEvent(rows *sql.Rows) (TaskEvent, error) {
 // NewToolCallsSince returns completed tool calls (a tool_result row) with activity
 // id > lastID across all live tasks, ordered by id (monotonic watermark → no
 // double-fire). It is driven by tool_result rows (the tool finished, so both input
-// and output are available) and joins back to the paired tool_use row for the input.
+// and output are available) and joins back to the paired tool_use row for the input:
+// the last one before it with the same tool_use_id and worker, since the id alone
+// repeats across turns (see toolResultOfUse).
 // Only task-execution activity is scanned — triggered agent runs are conversations
 // (conversation_activities), so a tool-call trigger never fires on its own output.
 func (d *DB) NewToolCallsSince(lastID int64) ([]TaskEvent, error) {
@@ -316,7 +318,12 @@ func (d *DB) NewToolCallsSince(lastID int64) ([]TaskEvent, error) {
 SELECT r.id, t.id, t.description, t.goal, r.tool, COALESCE(u.detail,''), COALESCE(r.detail,''), r.is_error, r.created_at
 FROM activity r
 JOIN tasks t ON t.exploration_id = r.exploration_id
-LEFT JOIN activity u ON u.exploration_id = r.exploration_id AND u.tool_use_id = r.tool_use_id AND u.kind='tool_use'
+LEFT JOIN LATERAL (
+  SELECT u.detail FROM activity u
+  WHERE u.exploration_id = r.exploration_id AND u.tool_use_id = r.tool_use_id AND r.tool_use_id <> ''
+    AND u.kind='tool_use' AND u.id < r.id AND COALESCE(u.worker,'') = COALESCE(r.worker,'')
+  ORDER BY u.id DESC LIMIT 1
+) u ON TRUE
 WHERE r.kind='tool_result' AND r.id > $1 AND r.tool <> '' AND t.deleted_at IS NULL
 ORDER BY r.id`, lastID)
 }

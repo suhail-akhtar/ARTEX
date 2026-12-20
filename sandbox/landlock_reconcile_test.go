@@ -46,7 +46,7 @@ func runDockerModeReconcile(t *testing.T, label, mode string, wantReplace, failC
 		}
 		return m
 	}
-	workerExtra := map[string]string{}
+	workerExtra := map[string]string{labelWorkerSpec: b.workerSpecFingerprint()}
 	if label != "" {
 		workerExtra[LabelLandlock] = label
 	}

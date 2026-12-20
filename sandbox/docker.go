@@ -98,6 +98,10 @@ type captureRequest struct {
 // labelCaptureCA marks a worker created with the capture CA mount.
 const labelCaptureCA = "artex.capture_ca"
 
+// labelWorkerSpec carries workerSpecFingerprint of the settings a worker was
+// created with, so a recovered worker made under other settings is replaced.
+const labelWorkerSpec = "artex.worker_spec"
+
 // captureCAFile is the recording CA inside a task's capture directory.
 const captureCAFile = "ca.pem"
 
@@ -117,6 +121,9 @@ type taskContainers struct {
 	// reconcile a worker it never created.
 	workerLandlock  string
 	workerModeKnown bool
+	// workerSpec is the workerSpecFingerprint the worker was created with,
+	// from its label (empty for a worker created before the label existed).
+	workerSpec      string
 	proxyID         string
 	proxyAddr       string
 	netName         string
@@ -426,6 +433,7 @@ func (b *DockerBackend) Recover(ctx context.Context) (int, error) {
 			tc.workerCapture = c.Labels[labelCaptureCA] == "1"
 			tc.workerRecovered = true
 			tc.workerLandlock = c.Labels[LabelLandlock]
+			tc.workerSpec = c.Labels[labelWorkerSpec]
 			tc.workerModeKnown = true
 		case ComponentProxy:
 			// Its scope and never-list are not known here, and a runner update
@@ -1343,6 +1351,23 @@ func (b *DockerBackend) applyTaskExtraHosts(hostCfg map[string]any) {
 // workerKVMSpec returns the HostConfig entries that hand /dev/kvm to a worker.
 // The group matters: the device is root:kvm 0660 on the host and the worker
 // runs as uid 10001, so without the supplementary group open() fails.
+// workerSpecFingerprint summarizes the runner settings a worker container is
+// created with that the runner cannot change on a running container: image,
+// memory limit, /dev/kvm, extra binds and the ADB endpoint and serial. The
+// extra binds are taken as configured, before filtering, which keeps this
+// cheap enough for every command.
+func (b *DockerBackend) workerSpecFingerprint() string {
+	var adb []string
+	for _, ep := range b.cfg.ADBAllowEndpoints {
+		adb = append(adb, ep.String())
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "image=%s\nmemory=%d\nkvm=%t/%d\nbinds=%s\nadb=%s/%s\n",
+		b.cfg.WorkerImage, b.workerMemoryBytes(), b.cfg.WorkerKVM, b.cfg.WorkerKVMGID,
+		strings.TrimSpace(os.Getenv(EnvWorkerExtraBinds)), strings.Join(adb, ","), b.cfg.ADBSerial)
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
 func workerKVMSpec(gid int) (devices []map[string]string, groups []string) {
 	devices = []map[string]string{{
 		"PathOnHost":        "/dev/kvm",
@@ -1407,6 +1432,20 @@ func (b *DockerBackend) ensureTaskStateCapture(ctx context.Context, tc *taskCont
 		tc.workerExtraHosts = ""
 		tc.workerRecovered = false
 		tc.workerLandlock = ""
+	}
+	// The same holds for the rest of what a worker is created with: its image,
+	// memory limit, /dev/kvm, extra binds and ADB settings. An adopted worker
+	// keeps whatever it was created with, so a setting turned off since (KVM,
+	// an extra bind) would stay in effect until the task was deleted.
+	if spec := b.workerSpecFingerprint(); tc.workerID != "" && tc.workerModeKnown && tc.workerSpec != spec {
+		log.Printf("[runner] task %s: replacing worker %s created with other worker settings", taskID, tc.workerID)
+		if err := b.removeContainer(ctx, tc.workerID); err != nil {
+			return nil, err
+		}
+		tc.workerID = ""
+		tc.workerExtraHosts = ""
+		tc.workerRecovered = false
+		tc.workerSpec = ""
 	}
 
 	if tc.scopeHash == sh && tc.proxyExtraHosts == extraHostsHash {
@@ -1605,10 +1644,11 @@ func (b *DockerBackend) ensureTaskStateCapture(ctx context.Context, tc *taskCont
 			"WorkingDir": "/workspace",
 			"Env":        workerEnvList,
 			"Labels": map[string]string{
-				LabelTask:      taskID,
-				LabelComponent: ComponentWorker,
-				LabelManagedBy: ManagedByRunner,
-				LabelLandlock:  b.LandlockMode(),
+				LabelTask:       taskID,
+				LabelComponent:  ComponentWorker,
+				LabelManagedBy:  ManagedByRunner,
+				LabelLandlock:   b.LandlockMode(),
+				labelWorkerSpec: b.workerSpecFingerprint(),
 			},
 			"HostConfig": map[string]any{
 				"ReadonlyRootfs": true,
@@ -1669,6 +1709,7 @@ func (b *DockerBackend) ensureTaskStateCapture(ctx context.Context, tc *taskCont
 		tc.workerExtraHosts = extraHostsHash
 		tc.workerRecovered = false
 		tc.workerLandlock = b.LandlockMode()
+		tc.workerSpec = b.workerSpecFingerprint()
 		tc.workerModeKnown = true
 	}
 

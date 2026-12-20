@@ -81,6 +81,7 @@ func TestDockerRecoveryReconcilesWorkerExtraHosts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := &captureDocker{}
+			var backend *DockerBackend
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method + " " + r.URL.Path {
 				case "GET /containers/json":
@@ -88,10 +89,11 @@ func TestDockerRecoveryReconcilesWorkerExtraHosts(t *testing.T) {
 						"Id":    "old-worker",
 						"State": "exited",
 						"Labels": map[string]string{
-							LabelManagedBy: ManagedByRunner,
-							LabelTask:      "recovery-test",
-							LabelComponent: ComponentWorker,
-							LabelLandlock:  LandlockEnforce,
+							LabelManagedBy:  ManagedByRunner,
+							LabelTask:       "recovery-test",
+							LabelComponent:  ComponentWorker,
+							LabelLandlock:   LandlockEnforce,
+							labelWorkerSpec: backend.workerSpecFingerprint(),
 						},
 					}})
 				case "GET /containers/old-worker/json":
@@ -102,7 +104,7 @@ func TestDockerRecoveryReconcilesWorkerExtraHosts(t *testing.T) {
 					fake.ServeHTTP(w, r)
 				}
 			})
-			backend, _ := newCaptureBackend(t, handler, "")
+			backend, _ = newCaptureBackend(t, handler, "")
 			backend.cfg.TaskExtraHosts = tt.configured
 			if n, err := backend.Recover(context.Background()); err != nil || n != 1 {
 				t.Fatalf("Recover = %d, %v, want one task", n, err)
@@ -135,16 +137,18 @@ func TestDockerRecoveryReconcilesWorkerExtraHosts(t *testing.T) {
 
 func TestDockerRecoveryExtraHostsInspectFailureKeepsWorker(t *testing.T) {
 	fake := &captureDocker{}
+	var backend *DockerBackend
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /containers/json":
 			_ = json.NewEncoder(w).Encode([]map[string]any{{
 				"Id": "old-worker",
 				"Labels": map[string]string{
-					LabelManagedBy: ManagedByRunner,
-					LabelTask:      "recovery-test",
-					LabelComponent: ComponentWorker,
-					LabelLandlock:  LandlockEnforce,
+					LabelManagedBy:  ManagedByRunner,
+					LabelTask:       "recovery-test",
+					LabelComponent:  ComponentWorker,
+					LabelLandlock:   LandlockEnforce,
+					labelWorkerSpec: backend.workerSpecFingerprint(),
 				},
 			}})
 		case "GET /containers/old-worker/json":
@@ -153,7 +157,7 @@ func TestDockerRecoveryExtraHostsInspectFailureKeepsWorker(t *testing.T) {
 			fake.ServeHTTP(w, r)
 		}
 	})
-	backend, _ := newCaptureBackend(t, handler, "")
+	backend, _ = newCaptureBackend(t, handler, "")
 	if _, err := backend.Recover(context.Background()); err != nil {
 		t.Fatal(err)
 	}

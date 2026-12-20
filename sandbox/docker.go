@@ -11,12 +11,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -1805,12 +1807,47 @@ func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest
 	if workerID == "" {
 		return ExecResponse{}, fmt.Errorf("%w: task %s worker was removed", ErrNotFound, taskID)
 	}
+	if msg := b.missingWorkdir(taskID, req.Workdir); msg != "" {
+		return ExecResponse{ExitCode: 126, Stderr: msg, ProxyHosts: proxyHosts}, nil
+	}
 
 	// The worker always asks for a policy; MCP containers below pass "" instead,
 	// which keeps the argv an administrator's older MCP image was built for.
 	resp, err := b.execContainer(ctx, workerID, req, func(ctx context.Context) error { return b.removeExecWorker(ctx, tc, workerID) }, b.LandlockMode())
 	resp.ProxyHosts = proxyHosts
 	return resp, err
+}
+
+// missingWorkdir explains a working directory the worker would not find, or
+// returns "". The panel creates each run directory in its task workspace and
+// sends the matching /workspace path, and the runner sees that same workspace
+// at localTaskDir. A directory missing here means the panel and the runner do
+// not share one workspace tree (on Docker Desktop, the panel kept /app/data/tasks
+// in a volume while the runner bound the host directory): the exec would fail
+// with an OCI "chdir ... no such file or directory" that names no cause, and a
+// worker would ask the operator to create the directory by hand, which leaves
+// the panel and the worker on different trees. The command does not run; the
+// message is its stderr, with the exit code of a command that cannot start.
+func (b *DockerBackend) missingWorkdir(taskID, workdir string) string {
+	rel := strings.TrimPrefix(strings.TrimPrefix(path.Clean(workdir), "/workspace"), "/")
+	if rel == "" || rel == "." {
+		return ""
+	}
+	taskDir := b.localTaskDir(taskID)
+	if fi, err := os.Lstat(taskDir); err != nil || !fi.IsDir() {
+		// The runner does not see the task workspace itself: nothing to compare.
+		return ""
+	}
+	local := filepath.Join(taskDir, filepath.FromSlash(rel))
+	if _, err := os.Lstat(local); err == nil || !errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	return fmt.Sprintf("ARTEX deployment error: the working directory %s does not exist in task %s's workspace as the sandbox runner sees it (%s). "+
+		"The panel sends only run directories it has created, so the panel and the runner do not mount the same task workspace. "+
+		"Creating the directory by hand does not fix this: files would still not reach the panel. "+
+		"The operator must mount one workspace tree into both (ARTEX_WORKSPACE_ROOT and ARTEX_HOST_WORKSPACE_ROOT; "+
+		"with docker-compose.desktop.yml, bind ./data/tasks into the artex service) and recreate the containers.",
+		path.Join("/workspace", rel), taskID, local)
 }
 
 // containerAddr returns "" when the inspect fails. Only the proxy's name is

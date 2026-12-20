@@ -25,6 +25,16 @@
 # The default docker-compose.yml is left untouched, so native-Linux installs,
 # where host bind mounts work, keep their ./data, ./keys and ./skills directories.
 #
+# Bug fix (Author: Suhail Akhtar): artex-runner still bind-mounts the host's
+# ./data/tasks and ./data/egress-audit, so the panel must see those same two
+# host directories. With the whole /app/data in a named volume the panel made
+# /app/data/tasks/<id>/i<N> inside the volume while every worker mounted the
+# empty host ./data/tasks/<id> as /workspace, and every sandbox Bash call failed
+# with 'chdir to cwd ("/workspace/i<N>") ... no such file or directory'; the
+# panel also never saw the runner's egress audit log. The artex service below
+# keeps the data volume for everything else and binds these two paths from
+# the host again.
+#
 # Named volumes persist across rebuilds. /app/skills is seeded from the image's
 # baked skills the first time the volume is created; later image skill updates do
 # not overwrite it. Inspect or refresh the volumes from the host with, e.g.:
@@ -39,6 +49,11 @@ services:
       - data:/app/data
       - keys:/app/keys
       - skills:/app/skills
+      # Author: Suhail Akhtar — Bug fix: share the task workspaces and the egress
+      # audit with artex-runner, which bind-mounts these same host directories
+      # (see the note above). The rest of /app/data stays in the data volume.
+      - ./data/tasks:/app/data/tasks
+      - ./data/egress-audit:/app/data/egress-audit
 
 volumes:
   data:

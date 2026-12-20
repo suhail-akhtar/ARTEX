@@ -254,7 +254,7 @@ export default function CommandsPage() {
                             {t("Failed")}
                           </Badge>
                         ) : (
-                          <Badge variant="secondary" className="text-xs text-emerald-600">
+                          <Badge variant="secondary" className="text-xs text-success">
                             {t("Success")}
                           </Badge>
                         )}
@@ -284,9 +284,7 @@ export default function CommandsPage() {
                   {statsErrors > 0 && (
                     <>
                       {" · "}
-                      <span className="text-red-600 dark:text-red-400">
-                        {t("Failed {count}", { count: statsErrors })}
-                      </span>
+                      <span className="text-danger">{t("Failed {count}", { count: statsErrors })}</span>
                     </>
                   )}
                 </span>
@@ -308,7 +306,7 @@ export default function CommandsPage() {
                     <div className="flex items-center gap-2">
                       <span className="truncate font-mono text-xs font-medium">{s.tool}</span>
                       {s.errors > 0 && (
-                        <span className="text-[11px] tabular-nums text-red-600 dark:text-red-400">
+                        <span className="text-[11px] tabular-nums text-danger">
                           {t("Failed {count}", { count: s.errors })}
                         </span>
                       )}
@@ -355,7 +353,7 @@ export default function CommandsPage() {
                       {t("Failed")}
                     </Badge>
                   ) : (
-                    <Badge variant="secondary" className="text-xs text-emerald-600">
+                    <Badge variant="secondary" className="text-xs text-success">
                       {t("Success")}
                     </Badge>
                   )}
@@ -376,7 +374,7 @@ export default function CommandsPage() {
                     <pre
                       className={cn(
                         "p-5 font-mono text-xs break-all whitespace-pre-wrap",
-                        selected.is_error && "text-red-600 dark:text-red-400",
+                        selected.is_error && "text-danger",
                       )}
                     >
                       {selected.output || t("(empty)")}

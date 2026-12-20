@@ -27,6 +27,7 @@ import { api } from "@/lib/api";
 import { ApiError } from "@/lib/api-fetch";
 import { openAssistant } from "@/lib/assistant-events";
 import { pendingScopeApprovals, type ScopeApproval } from "@/lib/scope-approval";
+import { type Tone, toneText } from "@/lib/status";
 import type { AttentionApproval, OperatorQuestion, ScopeRequestCount } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -69,7 +70,7 @@ export function AttentionInbox({ onNavigate, className }: { onNavigate?: () => v
       {data.approvals.length > 0 && (
         <Section
           icon={ShieldAlertIcon}
-          tone="amber"
+          tone="warning"
           title={t("Approvals")}
           count={data.approvals.length}
           action={
@@ -89,7 +90,7 @@ export function AttentionInbox({ onNavigate, className }: { onNavigate?: () => v
       )}
 
       {data.questions.length > 0 && (
-        <Section icon={CircleHelpIcon} tone="violet" title={t("Worker questions")} count={data.questions.length}>
+        <Section icon={CircleHelpIcon} tone="brand" title={t("Worker questions")} count={data.questions.length}>
           {data.questions.map((q) => (
             <QuestionItem key={`${q.task_id}:${q.intent_id}`} item={q} onDone={refresh} onNavigate={onNavigate} />
           ))}
@@ -97,7 +98,7 @@ export function AttentionInbox({ onNavigate, className }: { onNavigate?: () => v
       )}
 
       {data.scope.length > 0 && (
-        <Section icon={CrosshairIcon} tone="amber" title={t("Scope requests")} count={data.counts.scope}>
+        <Section icon={CrosshairIcon} tone="warning" title={t("Scope requests")} count={data.counts.scope}>
           {data.scope.map((s) => (
             <ScopeItem key={s.task_id} item={s} onDone={refresh} onNavigate={onNavigate} />
           ))}
@@ -105,7 +106,7 @@ export function AttentionInbox({ onNavigate, className }: { onNavigate?: () => v
       )}
 
       {data.proposals.length > 0 && (
-        <Section icon={SparklesIcon} tone="sky" title={t("Assistant proposals")} count={data.proposals.length}>
+        <Section icon={SparklesIcon} tone="info" title={t("Assistant proposals")} count={data.proposals.length}>
           {data.proposals.map((p) => (
             <ProposalCard key={p.id} proposal={p} showSource onDecided={() => void refresh()} className="my-0" />
           ))}
@@ -114,12 +115,6 @@ export function AttentionInbox({ onNavigate, className }: { onNavigate?: () => v
     </div>
   );
 }
-
-const TONES = {
-  amber: "text-amber-600 dark:text-amber-400",
-  violet: "text-violet-600 dark:text-violet-400",
-  sky: "text-sky-600 dark:text-sky-400",
-} as const;
 
 function Section({
   icon: Icon,
@@ -130,7 +125,7 @@ function Section({
   children,
 }: {
   icon: React.ComponentType<{ className?: string }>;
-  tone: keyof typeof TONES;
+  tone: Tone;
   title: string;
   count: number;
   action?: React.ReactNode;
@@ -139,7 +134,7 @@ function Section({
   return (
     <section className="space-y-2">
       <div className="flex items-center gap-2">
-        <Icon className={cn("size-4", TONES[tone])} />
+        <Icon className={cn("size-4", toneText[tone])} />
         <h3 className="font-semibold text-sm">{title}</h3>
         <Badge variant="secondary">{count}</Badge>
         <div className="ml-auto">{action}</div>
@@ -169,9 +164,9 @@ function clock(ms: number) {
 }
 
 const RISK = {
-  low: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400",
-  medium: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300",
-  high: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-400",
+  low: "bg-success-soft text-success",
+  medium: "bg-warning-soft text-warning",
+  high: "bg-danger-soft text-danger",
 } as const;
 
 function sourceHref(a: AttentionApproval) {
@@ -221,11 +216,9 @@ function ApprovalItem({
 
   const where = item.task_name ?? item.conversation_title;
   return (
-    <div className="rounded-lg border border-amber-400/40 bg-amber-50/30 p-3 text-xs dark:bg-amber-950/10">
+    <div className="rounded-lg border border-warning/40 bg-warning-soft/30 p-3 text-xs">
       <div className="flex flex-wrap items-center gap-1.5">
-        <code className="rounded bg-amber-100 px-1 font-mono text-amber-800 dark:bg-amber-900/50 dark:text-amber-300">
-          {item.tool}
-        </code>
+        <code className="rounded bg-warning-soft px-1 font-mono text-warning">{item.tool}</code>
         <span className={cn("rounded px-1.5 py-0.5 font-medium text-[10px] uppercase", RISK[item.risk.level])}>
           {t("{level} risk", { level: item.risk.level })}
         </span>
@@ -268,7 +261,7 @@ function ApprovalItem({
       {item.reason ? <p className="mt-1 text-muted-foreground">{item.reason}</p> : null}
       {item.risk.reasons?.length ? <p className="mt-1 text-muted-foreground">{item.risk.reasons.join(" · ")}</p> : null}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <span className={cn("text-muted-foreground", expires && left < 60000 && "font-medium text-red-600")}>
+        <span className={cn("text-muted-foreground", expires && left < 60000 && "font-medium text-danger")}>
           {expires
             ? left > 0
               ? item.on_timeout === "allow"
@@ -327,7 +320,7 @@ function QuestionItem({
   }
 
   return (
-    <div className="rounded-lg border border-violet-400/40 bg-violet-50/30 p-3 text-xs dark:bg-violet-950/10">
+    <div className="rounded-lg border border-brand/40 bg-brand-subtle/30 p-3 text-xs">
       <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
         <span>
           {item.task_name || t("Engagement #{id}", { id: String(item.task_id) })} ·{" "}
@@ -402,7 +395,7 @@ function ScopeItem({
   }
 
   return (
-    <div className="rounded-lg border border-amber-400/40 bg-amber-50/30 p-3 text-xs dark:bg-amber-950/10">
+    <div className="rounded-lg border border-warning/40 bg-warning-soft/30 p-3 text-xs">
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="font-medium text-sm">{item.task_name || t("Engagement #{id}", { id: taskId })}</span>
         <span className="text-muted-foreground">{t("{count} waiting", { count: item.pending })}</span>

@@ -1,0 +1,130 @@
+/*
+ * Design tokens as Tailwind utilities.
+ *
+ * Each variable a theme defines (src/styles/theme/artex.css, or a preset in
+ * src/styles/presets) becomes a colour here: bg-brand, text-success,
+ * border-warning/40, bg-danger-soft, text-critical-foreground and so on.
+ * Components use these names only. A raw palette class such as text-red-500
+ * would ignore the theme, the preset and the dark mode.
+ */
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-switch-off: var(--switch-off);
+  --color-control-border: var(--control-border);
+
+  --color-brand: var(--brand);
+  --color-brand-strong: var(--brand-strong);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-subtle: var(--brand-subtle);
+  --color-brand-foreground: var(--brand-foreground);
+
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-foreground: var(--danger-foreground);
+  --color-danger-soft: var(--danger-soft);
+  --color-critical: var(--critical);
+  --color-critical-foreground: var(--critical-foreground);
+  --color-critical-soft: var(--critical-soft);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-info-soft: var(--info-soft);
+  --color-subtle: var(--subtle);
+  --color-subtle-foreground: var(--subtle-foreground);
+  --color-subtle-soft: var(--subtle-soft);
+
+  --color-cat-1: var(--cat-1);
+  --color-cat-1-foreground: var(--cat-1-foreground);
+  --color-cat-1-soft: var(--cat-1-soft);
+  --color-cat-2: var(--cat-2);
+  --color-cat-2-foreground: var(--cat-2-foreground);
+  --color-cat-2-soft: var(--cat-2-soft);
+  --color-cat-3: var(--cat-3);
+  --color-cat-3-foreground: var(--cat-3-foreground);
+  --color-cat-3-soft: var(--cat-3-soft);
+  --color-cat-4: var(--cat-4);
+  --color-cat-4-foreground: var(--cat-4-foreground);
+  --color-cat-4-soft: var(--cat-4-soft);
+  --color-cat-5: var(--cat-5);
+  --color-cat-5-foreground: var(--cat-5-foreground);
+  --color-cat-5-soft: var(--cat-5-soft);
+  --color-cat-6: var(--cat-6);
+  --color-cat-6-foreground: var(--cat-6-foreground);
+  --color-cat-6-soft: var(--cat-6-soft);
+  --color-cat-7: var(--cat-7);
+  --color-cat-7-foreground: var(--cat-7-foreground);
+  --color-cat-7-soft: var(--cat-7-soft);
+  --color-cat-8: var(--cat-8);
+  --color-cat-8-foreground: var(--cat-8-foreground);
+  --color-cat-8-soft: var(--cat-8-soft);
+  --color-canvas: var(--canvas);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --font-heading: var(--font-sans);
+  --font-sans: var(--font-sans);
+}
+
+/*
+ * A preset other than the brand theme sets its own primary colour. Its brand
+ * tints, mark and destructive foreground follow that primary, so a preset
+ * never mixes its colour with the ARTEX violet.
+ */
+:root[data-theme-preset]:not([data-theme-preset="default"]) {
+  --brand: var(--primary);
+  --brand-strong: color-mix(in oklch, var(--primary) 82%, var(--foreground));
+  --brand-soft: color-mix(in oklch, var(--primary) 20%, var(--card));
+  --brand-subtle: color-mix(in oklch, var(--primary) 10%, var(--card));
+  --brand-foreground: var(--primary-foreground);
+  --brand-mark-from: color-mix(in oklch, var(--primary) 80%, white);
+  --brand-mark-to: var(--primary);
+  --brand-mark-glyph: var(--primary-foreground);
+  --destructive-foreground: oklch(1 0 0);
+}
+
+.dark:root[data-theme-preset]:not([data-theme-preset="default"]) {
+  --destructive-foreground: oklch(0.145 0 0);
+}

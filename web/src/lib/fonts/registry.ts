@@ -8,10 +8,10 @@ const geist = localFont({
   src: "../../../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2",
   variable: "--font-geist",
 });
-const inter = localFont({
-  src: "../../../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2",
-  variable: "--font-inter",
-});
+// Inter is the brand font. Its variable font comes from @fontsource-variable/inter
+// (imported in app/layout.tsx), which loads each script's subset on demand; this
+// class defines --font-inter the way next/font classes define theirs.
+const inter = { variable: "artex-font-inter" };
 const notoSans = localFont({
   src: "../../../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2",
   variable: "--font-noto-sans",

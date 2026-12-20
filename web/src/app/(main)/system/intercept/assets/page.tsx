@@ -56,13 +56,7 @@ function KindBadge({ kind }: { kind: AssetInterceptKind }) {
   return (
     <Badge
       variant="outline"
-      className={
-        cidr
-          ? "border-sky-400 text-sky-600"
-          : fuzzy
-            ? "border-amber-400 text-amber-600"
-            : "border-emerald-400 text-emerald-600"
-      }
+      className={cidr ? "border-info text-info" : fuzzy ? "border-warning text-warning" : "border-success text-success"}
     >
       {KIND_LABEL[kind]}
     </Badge>

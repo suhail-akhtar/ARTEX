@@ -186,7 +186,7 @@ function ToolEditor({
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4">
         {readErrors}
         {trafficGated && (
-          <div className="border-amber-500/40 bg-amber-500/10 text-muted-foreground rounded-md border px-3 py-2 text-xs">
+          <div className="border-warning/40 bg-warning-soft text-muted-foreground rounded-md border px-3 py-2 text-xs">
             {(() => {
               const [before, after] = t("This tool depends on {capture}.").split("{capture}");
               return (

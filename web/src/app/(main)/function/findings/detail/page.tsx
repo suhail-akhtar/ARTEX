@@ -334,8 +334,8 @@ function FindingDetailInner({ id, contextTaskId, backHref }: { id: string; conte
           )}
         </div>
         {finding.report_stale && (
-          <Alert className="border-amber-500/40 bg-amber-500/5">
-            <TriangleAlertIcon className="text-amber-700 dark:text-amber-400" />
+          <Alert className="border-warning/40 bg-warning-soft">
+            <TriangleAlertIcon className="text-warning" />
             <AlertDescription className="text-foreground">
               {t("Traffic evidence has changed; the detailed report is pending an update.")}
             </AlertDescription>
@@ -344,15 +344,21 @@ function FindingDetailInner({ id, contextTaskId, backHref }: { id: string; conte
       </header>
 
       <TabsList variant="line" className="w-full justify-start border-b p-0 group-data-horizontal/tabs:h-auto">
-        <TabsTrigger value="overview" className="h-auto flex-none px-2 py-2 @lg:text-sm text-xs after:-bottom-px">
+        <TabsTrigger
+          value="overview"
+          className="h-auto flex-none px-2 py-2 @lg:text-sm text-xs group-data-horizontal/tabs:after:-bottom-px"
+        >
           {t("Overview")}
         </TabsTrigger>
-        <TabsTrigger value="report" className="h-auto flex-none px-2 py-2 @lg:text-sm text-xs after:-bottom-px">
+        <TabsTrigger
+          value="report"
+          className="h-auto flex-none px-2 py-2 @lg:text-sm text-xs group-data-horizontal/tabs:after:-bottom-px"
+        >
           {t("Report")}
         </TabsTrigger>
         <TabsTrigger
           value="lineage"
-          className="h-auto flex-initial whitespace-normal px-2 py-2 @lg:text-sm text-xs after:-bottom-px"
+          className="h-auto flex-initial whitespace-normal px-2 py-2 @lg:text-sm text-xs group-data-horizontal/tabs:after:-bottom-px"
         >
           {t("Exploration graph")}
         </TabsTrigger>

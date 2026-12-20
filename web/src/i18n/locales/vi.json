@@ -3166,5 +3166,6 @@
   "Undid an assistant step": "Đã hoàn tác một bước của trợ lý",
   "Added an LLM profile": "Đã thêm một hồ sơ LLM",
   "Switched the active LLM profile": "Đã chuyển hồ sơ LLM đang dùng",
-  "Added an approval rule": "Đã thêm một quy tắc phê duyệt"
+  "Added an approval rule": "Đã thêm một quy tắc phê duyệt",
+  "Security testing console": "Bảng điều khiển kiểm thử bảo mật"
 }

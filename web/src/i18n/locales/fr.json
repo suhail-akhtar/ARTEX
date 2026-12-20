@@ -3166,5 +3166,6 @@
   "Undid an assistant step": "Étape de l'assistant annulée",
   "Added an LLM profile": "Profil LLM ajouté",
   "Switched the active LLM profile": "Profil LLM actif changé",
-  "Added an approval rule": "Règle d'approbation ajoutée"
+  "Added an approval rule": "Règle d'approbation ajoutée",
+  "Security testing console": "Console de tests de sécurité"
 }

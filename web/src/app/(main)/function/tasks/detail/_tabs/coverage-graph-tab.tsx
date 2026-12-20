@@ -12,6 +12,8 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { ASSET_KIND_CATEGORY, type Category, categoryFill, categoryOnFill, categoryVar } from "@/lib/categories";
+import { resolveCssColor, useThemeVersion } from "@/lib/css-color";
 import { statusMeta } from "@/lib/status";
 import type { CoverageAssetRef, CoverageAssetRefs, CoverageGraphEdge, CoverageGraphNode } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -24,57 +26,91 @@ const FOLD_STEP = 20;
 
 type Kind = CoverageGraphNode["kind"];
 
-type KindMeta = { label: string; icon: LucideIcon; iconBg: string; hex: string; size: number };
+// Each kind's icon tile and graph node take the kind's category colour (src/lib/categories.ts).
+type KindMeta = { label: string; icon: LucideIcon; iconBg: string; category: Category; size: number };
+
+function kind(label: string, icon: LucideIcon, category: Category, size: number): KindMeta {
+  return { label, icon, iconBg: `${categoryFill[category]} ${categoryOnFill[category]}`, category, size };
+}
 
 const kindMeta: Record<Kind, KindMeta> = {
-  company: { label: t("Company"), icon: Building2, iconBg: "bg-slate-500", hex: "#64748b", size: 46 },
-  root_domain: { label: t("Root domain"), icon: Globe, iconBg: "bg-indigo-500", hex: "#6366f1", size: 38 },
-  subdomain: { label: t("Subdomain"), icon: Waypoints, iconBg: "bg-blue-500", hex: "#3b82f6", size: 30 },
-  ip: { label: "IP", icon: Server, iconBg: "bg-cyan-600", hex: "#0891b2", size: 28 },
-  service: { label: t("Service"), icon: Radio, iconBg: "bg-amber-500", hex: "#f59e0b", size: 26 },
-  app: { label: t("App"), icon: AppWindow, iconBg: "bg-fuchsia-500", hex: "#d946ef", size: 26 },
-  endpoint: { label: t("Endpoint"), icon: Link2, iconBg: "bg-rose-500", hex: "#f43f5e", size: 20 },
+  company: kind(t("Company"), Building2, ASSET_KIND_CATEGORY.company, 46),
+  root_domain: kind(t("Root domain"), Globe, ASSET_KIND_CATEGORY.root_domain, 38),
+  subdomain: kind(t("Subdomain"), Waypoints, ASSET_KIND_CATEGORY.subdomain, 30),
+  ip: kind("IP", Server, ASSET_KIND_CATEGORY.ip, 28),
+  service: kind(t("Service"), Radio, ASSET_KIND_CATEGORY.service, 26),
+  app: kind(t("App"), AppWindow, ASSET_KIND_CATEGORY.app, 26),
+  endpoint: kind(t("Endpoint"), Link2, ASSET_KIND_CATEGORY.endpoint, 20),
 };
 
-// G6 node icons use the platform's lucide icons: render lucide SVG paths (v1.22) as white-stroked
-// data URIs for node iconSrc (white reads well on both solid and gray fills). Hand-inlined to avoid react-dom/server
-// issues in the React19/Next client bundle.
-function svgUri(inner: string, filled = false): string {
+// G6 node icons use the platform's lucide icons: render lucide SVG paths (v1.22) as stroked data URIs for node
+// iconSrc, in the colour the theme puts on a category fill. Hand-inlined to avoid react-dom/server issues in the
+// React19/Next client bundle.
+function svgUri(inner: string, color: string, filled = false): string {
   const attrs = filled
-    ? 'fill="#fff" stroke="none"'
-    : 'fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+    ? `fill="${color}" stroke="none"`
+    : `fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"`;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${attrs}>${inner}</svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
-const KIND_ICON: Record<Kind, string> = {
-  company: svgUri(
+const KIND_ICON_PATHS: Record<Kind, string> = {
+  company:
     '<path d="M10 12h4"/><path d="M10 8h4"/><path d="M14 21v-3a2 2 0 0 0-4 0v3"/><path d="M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"/><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/>',
-  ),
-  root_domain: svgUri(
+  root_domain:
     '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
-  ),
-  subdomain: svgUri(
+  subdomain:
     '<path d="m10.586 5.414-5.172 5.172"/><path d="m18.586 13.414-5.172 5.172"/><path d="M6 12h12"/><circle cx="12" cy="20" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="20" cy="12" r="2"/><circle cx="4" cy="12" r="2"/>',
-  ),
-  ip: svgUri(
-    '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/>',
-  ),
-  service: svgUri(
+  ip: '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/>',
+  service:
     '<path d="M16.247 7.761a6 6 0 0 1 0 8.478"/><path d="M19.075 4.933a10 10 0 0 1 0 14.134"/><path d="M4.925 19.067a10 10 0 0 1 0-14.134"/><path d="M7.753 16.239a6 6 0 0 1 0-8.478"/><circle cx="12" cy="12" r="2"/>',
-  ),
-  app: svgUri(
-    '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/>',
-  ),
-  endpoint: svgUri(
+  app: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/>',
+  endpoint:
     '<path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" x2="16" y1="12" y2="12"/>',
-  ),
 };
 
-const FOLD_ICON = svgUri(
-  '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
-  true,
-);
+const FOLD_ICON_PATH =
+  '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>';
+
+// The graph's colours, resolved from the theme (G6 draws on a canvas, which cannot read CSS variables).
+type GraphPalette = {
+  kinds: Record<Kind, string>;
+  icons: Record<Kind, string>;
+  foldIcon: string;
+  untested: string;
+  folded: string;
+  outOfScope: string;
+  strokeTested: string;
+  strokeUntested: string;
+  strokeMuted: string;
+  label: string;
+  labelBg: string;
+  edge: string;
+};
+
+function readPalette(): GraphPalette {
+  const onFill = resolveCssColor("var(--cat-1-foreground)", "#ffffff");
+  const kinds = {} as Record<Kind, string>;
+  const icons = {} as Record<Kind, string>;
+  for (const k of Object.keys(kindMeta) as Kind[]) {
+    kinds[k] = resolveCssColor(categoryVar(kindMeta[k].category));
+    icons[k] = svgUri(KIND_ICON_PATHS[k], onFill);
+  }
+  return {
+    kinds,
+    icons,
+    foldIcon: svgUri(FOLD_ICON_PATH, resolveCssColor("var(--muted-foreground)"), true),
+    untested: resolveCssColor("var(--control-border)"),
+    folded: resolveCssColor("var(--muted)"),
+    outOfScope: resolveCssColor("color-mix(in oklch, var(--muted-foreground) 18%, var(--card))"),
+    strokeTested: resolveCssColor("var(--success)"),
+    strokeUntested: resolveCssColor("var(--muted-foreground)"),
+    strokeMuted: resolveCssColor("var(--control-border)"),
+    label: resolveCssColor("var(--muted-foreground)"),
+    labelBg: resolveCssColor("color-mix(in oklch, var(--card) 75%, transparent)", "rgba(255, 255, 255, 0.75)"),
+    edge: resolveCssColor("color-mix(in oklch, var(--control-border) 60%, transparent)", "#cbd5e1"),
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Folding: full graph → currently-visible node/edge set (top-down cascading fold).
@@ -234,16 +270,16 @@ function toG6Nodes(renderNodes: RenderNode[]): G6NodeDatum[] {
 const nd = (d: unknown) => d as G6NodeDatum;
 
 // Tested = solid highlight; in scope but untested = gray; out of scope / folded = lighter gray + dashed stroke.
-function nodeFill(d: G6NodeDatum): string {
-  if (d.fold) return "#f1f5f9";
-  if (!d.inScope) return "#e2e8f0";
-  if (d.tested) return kindMeta[d.kind].hex;
-  return "#94a3b8";
+function nodeFill(d: G6NodeDatum, p: GraphPalette): string {
+  if (d.fold) return p.folded;
+  if (!d.inScope) return p.outOfScope;
+  if (d.tested) return p.kinds[d.kind];
+  return p.untested;
 }
-function nodeStroke(d: G6NodeDatum): string {
-  if (d.fold || !d.inScope) return "#94a3b8";
-  if (d.tested) return "#0f766e";
-  return "#64748b";
+function nodeStroke(d: G6NodeDatum, p: GraphPalette): string {
+  if (d.fold || !d.inScope) return p.strokeMuted;
+  if (d.tested) return p.strokeTested;
+  return p.strokeUntested;
 }
 
 // ---------------------------------------------------------------------------
@@ -331,7 +367,7 @@ function AssetSheet({
                 <span
                   className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg shadow-sm", meta.iconBg)}
                 >
-                  <Icon className="size-4 text-white" />
+                  <Icon className="size-4" />
                 </span>
                 <div className="min-w-0">
                   <SheetTitle className="leading-tight">{meta.label}</SheetTitle>
@@ -349,12 +385,12 @@ function AssetSheet({
                   <DetailRow label={t("Test status")}>
                     {node.in_scope ? (
                       node.tested ? (
-                        <span className="text-emerald-600 dark:text-emerald-400">{t("Tested")}</span>
+                        <span className="text-success">{t("Tested")}</span>
                       ) : (
-                        <span className="text-neutral-500">{t("Untested")}</span>
+                        <span className="text-muted-foreground">{t("Untested")}</span>
                       )
                     ) : (
-                      <span className="text-neutral-400">{t("Out of scope (connecting node)")}</span>
+                      <span className="text-muted-foreground">{t("Out of scope (connecting node)")}</span>
                     )}
                   </DetailRow>
                   <DetailRow label={t("Domain")}>{node.domain}</DetailRow>
@@ -431,15 +467,15 @@ function FoldSheet({
                     <span
                       className={cn(
                         "flex size-5 shrink-0 items-center justify-center rounded",
-                        n.tested ? meta.iconBg : "bg-neutral-400 dark:bg-neutral-600",
+                        n.tested ? meta.iconBg : "bg-muted-foreground text-card",
                       )}
                     >
-                      <Icon className="size-3 text-white" />
+                      <Icon className="size-3" />
                     </span>
                     <span className="min-w-0 flex-1 truncate font-mono text-xs" title={n.label}>
                       {n.label}
                     </span>
-                    {n.tested && <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />}
+                    {n.tested && <span className="size-1.5 shrink-0 rounded-full bg-success" />}
                   </button>
                 ))}
               </div>
@@ -464,6 +500,9 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
 
   const containerRef = React.useRef<HTMLDivElement>(null);
   const graphRef = React.useRef<G6Graph | null>(null);
+  // The theme's colours for the canvas; read when the graph is built and again when the theme changes.
+  const paletteRef = React.useRef<GraphPalette | null>(null);
+  const themeVersion = useThemeVersion();
   // The click handler needs the latest key→RenderNode map (G6 event callbacks read it via ref).
   const renderMapRef = React.useRef<Map<string, RenderNode>>(new Map());
   const gDataRef = React.useRef<{ nodes: G6NodeDatum[]; edges: { source: string; target: string }[] }>({
@@ -537,33 +576,34 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
     void (async () => {
       const { Graph } = await import("@antv/g6");
       if (destroyed || !containerRef.current) return;
+      paletteRef.current = readPalette();
+      const pal = () => paletteRef.current ?? readPalette();
       graph = new Graph({
         container: containerRef.current,
         autoResize: true,
         autoFit: "view",
-        background: "#f0f2f7",
         node: {
           style: {
             size: (d: unknown) => nd(d).size,
-            fill: (d: unknown) => nodeFill(nd(d)),
-            stroke: (d: unknown) => nodeStroke(nd(d)),
+            fill: (d: unknown) => nodeFill(nd(d), pal()),
+            stroke: (d: unknown) => nodeStroke(nd(d), pal()),
             lineWidth: (d: unknown) => (nd(d).fold || !nd(d).inScope ? 1 : 1.5),
             lineDash: (d: unknown) => (nd(d).fold || !nd(d).inScope ? [3, 3] : [0]),
-            iconSrc: (d: unknown) => (nd(d).fold ? FOLD_ICON : KIND_ICON[nd(d).kind]),
+            iconSrc: (d: unknown) => (nd(d).fold ? pal().foldIcon : pal().icons[nd(d).kind]),
             iconWidth: (d: unknown) => Math.max(12, nd(d).size * 0.55),
             iconHeight: (d: unknown) => Math.max(12, nd(d).size * 0.55),
             labelText: (d: unknown) => nd(d).lbl,
             labelFontSize: 10,
             labelPlacement: "bottom",
-            labelFill: "#475569",
+            labelFill: () => pal().label,
             labelBackground: true,
-            labelBackgroundFill: "rgba(255,255,255,0.75)",
+            labelBackgroundFill: () => pal().labelBg,
             labelBackgroundRadius: 3,
             labelPadding: [1, 3],
           },
         },
         edge: {
-          style: { stroke: "#cbd5e1", lineWidth: 1, endArrow: false },
+          style: { stroke: () => pal().edge, lineWidth: 1, endArrow: false },
         },
         layout: {
           type: "d3-force",
@@ -608,6 +648,17 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
     };
   }, [applyData]);
 
+  // Theme changed → re-read the colours and redraw without re-running the layout.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: themeVersion is the redraw trigger
+  React.useEffect(() => {
+    const graph = graphRef.current;
+    if (!graph || graph.destroyed || !paletteRef.current) return;
+    paletteRef.current = readPalette();
+    void graph.draw().catch((err) => {
+      if (!graph.destroyed) console.error("[coverage-graph] draw:", err);
+    });
+  }, [themeVersion]);
+
   // Visible set changed → re-feed data + layout. sig is only a re-layout trigger (applyData reads gDataRef).
   // biome-ignore lint/correctness/useExhaustiveDependencies: sig is a deliberate re-layout trigger dependency
   React.useEffect(() => {
@@ -632,7 +683,7 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
 
   return (
     <div className="relative h-full w-full">
-      <div ref={containerRef} className="h-full w-full" />
+      <div ref={containerRef} className="h-full w-full bg-canvas" />
 
       {/* Legend + stats + refresh (overlay) */}
       <div className="bg-card/95 pointer-events-auto absolute top-3 left-3 flex max-w-[340px] flex-col gap-2.5 rounded-lg border p-3 text-xs shadow-sm backdrop-blur">
@@ -643,8 +694,7 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
               {coverageEnabled && (
                 <>
                   {" "}
-                  · {t("Tested")}{" "}
-                  <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">{tested}</span>
+                  · {t("Tested")} <span className="font-semibold tabular-nums text-success">{tested}</span>
                 </>
               )}
             </span>
@@ -664,7 +714,7 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
             return (
               <span key={k} className="text-foreground inline-flex items-center gap-1.5">
                 <span className={cn("flex size-4 items-center justify-center rounded", m.iconBg)}>
-                  <Icon className="size-2.5 text-white" />
+                  <Icon className="size-2.5" />
                 </span>
                 {m.label}
               </span>
@@ -675,15 +725,15 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
           {coverageEnabled && (
             <>
               <span className="inline-flex items-center gap-1.5">
-                <span className="size-3 rounded-full bg-emerald-500" /> {t("Tested (highlighted)")}
+                <span className="size-3 rounded-full bg-success" /> {t("Tested (highlighted)")}
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="size-3 rounded-full bg-neutral-400" /> {t("Untested")}
+                <span className="size-3 rounded-full bg-control-border" /> {t("Untested")}
               </span>
             </>
           )}
           <span className="inline-flex items-center gap-1.5">
-            <span className="size-3 rounded-full border border-dashed border-neutral-400 bg-neutral-200" />{" "}
+            <span className="size-3 rounded-full border border-dashed border-control-border bg-muted" />{" "}
             {t("Out of scope")}
           </span>
         </div>

@@ -3166,5 +3166,6 @@
   "Undid an assistant step": "撤銷了助手的一步操作",
   "Added an LLM profile": "新增了 LLM 配置",
   "Switched the active LLM profile": "切換了目前 LLM 配置",
-  "Added an approval rule": "新增了審批規則"
+  "Added an approval rule": "新增了審批規則",
+  "Security testing console": "安全測試控制台"
 }

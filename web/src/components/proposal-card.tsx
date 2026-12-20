@@ -160,15 +160,15 @@ export function ProposalCard({ proposal, id, showSource, onDecided, readOnly, cl
     <div
       className={cn(
         "my-2 rounded-lg border p-3 text-xs",
-        open ? "border-sky-400/50 bg-sky-50/40 dark:bg-sky-950/15" : "bg-muted/30",
+        open ? "border-info/50 bg-info-soft/40" : "bg-muted/30",
         className,
       )}
     >
       <div className="flex items-start gap-2">
-        <Icon className={cn("mt-0.5 size-3.5 shrink-0", open ? "text-sky-500" : "text-muted-foreground")} />
+        <Icon className={cn("mt-0.5 size-3.5 shrink-0", open ? "text-info" : "text-muted-foreground")} />
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-medium text-sky-700 dark:text-sky-400">{kind.label()}</span>
+            <span className="font-medium text-info">{kind.label()}</span>
             <span className="text-muted-foreground">#{p.id}</span>
             <StatusChip status={p.status} />
             {showSource && p.conversation_id ? (
@@ -269,11 +269,7 @@ function StatusChip({ status }: { status: AssistantProposal["status"] }) {
         </Badge>
       );
     case "confirmed":
-      return (
-        <Badge className="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400">
-          {t("Done")}
-        </Badge>
-      );
+      return <Badge className="bg-success-soft text-success">{t("Done")}</Badge>;
     case "dismissed":
       return <Badge variant="secondary">{t("Dismissed")}</Badge>;
     case "failed":

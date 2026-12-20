@@ -143,7 +143,7 @@ function DecidedByBadge({ row }: { row: InterceptApprovalRow }) {
   // own colour so it never reads as a human approval.
   if (row.decided_by === "turbo") {
     return (
-      <Badge variant="outline" className="border-amber-500/50 text-amber-700 dark:text-amber-300">
+      <Badge variant="outline" className="border-warning/50 text-warning">
         {decidedByLabels.turbo}
       </Badge>
     );

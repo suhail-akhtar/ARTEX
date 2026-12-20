@@ -1,15 +1,17 @@
 "use client"
 
-import { useTheme } from "next-themes"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
 
+import { usePreferencesStore } from "@/stores/preferences/preferences-provider"
+
 const Toaster = ({ ...props }: ToasterProps) => {
-  const { theme = "system" } = useTheme()
+  // Follow the app's own light/dark choice (the preferences store), not the OS.
+  const theme = usePreferencesStore((s) => s.resolvedThemeMode)
 
   return (
     <Sonner
-      theme={theme as ToasterProps["theme"]}
+      theme={theme}
       className="toaster group"
       icons={{
         success: (
@@ -39,6 +41,10 @@ const Toaster = ({ ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast: "cn-toast",
+          success: "[&_[data-icon]]:text-success",
+          info: "[&_[data-icon]]:text-info",
+          warning: "[&_[data-icon]]:text-warning",
+          error: "[&_[data-icon]]:text-critical",
         },
       }}
       {...props}

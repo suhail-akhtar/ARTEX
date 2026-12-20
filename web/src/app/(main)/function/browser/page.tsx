@@ -261,7 +261,7 @@ export default function SharedBrowserPage() {
             "The shared browser starts when an agent first uses a browser tool. Start it now to sign in to the target before a task runs.",
           )}
         </span>
-        {status.error && <span className="text-red-600 dark:text-red-400">{status.error}</span>}
+        {status.error && <span className="text-danger">{status.error}</span>}
         <Button size="sm" disabled={busy} onClick={() => void run(() => api.browserStart())}>
           {busy ? <Loader2Icon className="size-3.5 animate-spin" /> : <PlayIcon className="size-3.5" />}
           {t("Start browser")}
@@ -283,7 +283,7 @@ export default function SharedBrowserPage() {
         </div>
         <div className="flex items-center gap-2">
           {holder === "operator" && (
-            <Badge className="gap-1 bg-amber-500/15 text-amber-700 dark:text-amber-300">
+            <Badge className="gap-1 bg-warning-soft text-warning">
               <HandIcon className="size-3" />
               {t("You have control")}
             </Badge>
@@ -308,8 +308,8 @@ export default function SharedBrowserPage() {
       )}
 
       {status.enabled && !status.headed && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm">
-          <ShieldAlertIcon className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/50 bg-warning-soft px-3 py-2 text-sm">
+          <ShieldAlertIcon className="size-4 shrink-0 text-warning" />
           <span>
             {t(
               "This shared browser is running headless. Interactive logins that need a real browser (MFA, SSO, WebAuthn, anti-automation checks) may fail. Start ARTEX with -shared-browser-headed (env ARTEX_BROWSER_HEADED=true) and a DISPLAY/X server to use headed mode.",
@@ -319,8 +319,8 @@ export default function SharedBrowserPage() {
       )}
 
       {status.enabled && status.captcha && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm">
-          <ShieldAlertIcon className="size-4 text-amber-600 dark:text-amber-400" />
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/50 bg-warning-soft px-3 py-2 text-sm">
+          <ShieldAlertIcon className="size-4 text-warning" />
           <span>
             {t("Human check on this page: {kind}. The agent's page actions wait until you deal with it.", {
               kind: status.captcha.kind,
@@ -427,7 +427,7 @@ export default function SharedBrowserPage() {
         </div>
       )}
 
-      {error && <div className="text-sm text-red-600 dark:text-red-400">{error}</div>}
+      {error && <div className="text-sm text-danger">{error}</div>}
 
       {status.enabled && (
         <div
@@ -438,7 +438,7 @@ export default function SharedBrowserPage() {
           aria-label={t("Shared browser view")}
           className={cn(
             "relative overflow-hidden rounded-lg border bg-muted/30 outline-none",
-            status.operator ? "ring-2 ring-amber-500/70" : "focus:ring-2 focus:ring-ring",
+            status.operator ? "ring-2 ring-warning/70" : "focus:ring-2 focus:ring-ring",
           )}
           onKeyDown={onKey("keyDown")}
           onKeyUp={onKey("keyUp")}

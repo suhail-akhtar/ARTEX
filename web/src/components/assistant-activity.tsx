@@ -114,7 +114,7 @@ export function AssistantActivity({ onNavigate }: { onNavigate?: () => void }) {
               key={a.id}
               className={cn(
                 "rounded-md border px-2.5 py-2 text-xs",
-                !a.ok && "border-red-400/40",
+                !a.ok && "border-danger/40",
                 a.undone_at && "opacity-60",
               )}
             >
@@ -145,7 +145,7 @@ export function AssistantActivity({ onNavigate }: { onNavigate?: () => void }) {
                     {t("Conversation")}
                   </Link>
                 ) : null}
-                {!a.ok && <span className="text-red-500">{t("Failed ({status})", { status: a.status })}</span>}
+                {!a.ok && <span className="text-danger">{t("Failed ({status})", { status: a.status })}</span>}
                 {a.undone_at && <span className="text-muted-foreground">{t("Undone")}</span>}
                 {a.undo && !a.undone_at && a.ok ? (
                   <Button

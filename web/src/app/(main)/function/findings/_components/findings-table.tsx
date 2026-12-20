@@ -75,10 +75,10 @@ export const VERIFICATION_STATUSES: VerificationStatus[] = [
 export const FINDING_REPORT_STATES: FindingReportState[] = ["none", "submitted", "accepted", "rejected", "duplicate"];
 
 export const REPORT_STATE_META: Record<FindingReportState, { label: string; tone: Tone }> = {
-  none: { label: t("Not submitted"), tone: "slate" },
-  submitted: { label: t("Submitted"), tone: "amber" },
-  accepted: { label: t("Accepted"), tone: "green" },
-  rejected: { label: t("Rejected"), tone: "red" },
+  none: { label: t("Not submitted"), tone: "subtle" },
+  submitted: { label: t("Submitted"), tone: "warning" },
+  accepted: { label: t("Accepted"), tone: "success" },
+  rejected: { label: t("Rejected"), tone: "danger" },
   duplicate: { label: t("Duplicate report"), tone: "neutral" },
 };
 
@@ -99,10 +99,10 @@ export function ReportStateBadge({ state }: { state?: FindingReportState }) {
 
 // Verification outcome → label/tone, on the same tone tokens StatusBadge uses.
 export const VERIFICATION_META: Record<VerificationStatus, { label: string; tone: Tone }> = {
-  verified: { label: t("Verified"), tone: "green" },
-  unverified: { label: t("Unverified"), tone: "slate" },
-  blocked: { label: t("Blocked"), tone: "amber" },
-  not_assessed: { label: t("Not assessed"), tone: "red" },
+  verified: { label: t("Verified"), tone: "success" },
+  unverified: { label: t("Unverified"), tone: "subtle" },
+  blocked: { label: t("Blocked"), tone: "warning" },
+  not_assessed: { label: t("Not assessed"), tone: "danger" },
   false_positive: { label: t("False positive"), tone: "neutral" },
 };
 

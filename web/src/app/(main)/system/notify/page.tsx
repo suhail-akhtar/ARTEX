@@ -347,14 +347,14 @@ export default function NotifyPage() {
           <StatTile
             label={t("Failed")}
             value={String(meta.stats.failed)}
-            tone={meta.stats.failed > 0 ? "red" : undefined}
+            tone={meta.stats.failed > 0 ? "danger" : undefined}
           />
           <StatTile
             label={t("Oldest backlog")}
             value={formatBacklog(meta.stats.backlog_age_ms)}
             // Backlog age is far more useful than backlog count: 3 backlogged items could mean 3 seconds or 3 hours.
             hint={meta.stats.backlog_age_ms > 5 * 60_000 ? t("Push may be stuck") : undefined}
-            tone={meta.stats.backlog_age_ms > 5 * 60_000 ? "red" : undefined}
+            tone={meta.stats.backlog_age_ms > 5 * 60_000 ? "danger" : undefined}
           />
         </div>
       )}

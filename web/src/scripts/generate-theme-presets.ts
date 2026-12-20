@@ -4,7 +4,7 @@
  * This script scans the /styles/presets directory for CSS files containing theme definitions.
  * It extracts `label:`, `value:`, and primary color definitions (`--primary`) for both light and dark modes.
  * These primary colors are used to visually represent each theme in the UI (e.g., colored dots or theme previews).
- * Default theme colors are fetched from /app/globals.css.
+ * The brand theme's colors (the "default" preset) are read from /styles/theme/artex.css.
  * All extracted metadata is injected into a marked section of the /lib/preferences/theme.ts file.
  *
  * Usage:
@@ -61,24 +61,24 @@ const presets = files.map((file) => {
   return { label, value, primary };
 });
 
-const globalStylesPath = path.resolve(__dirname, "../app/globals.css");
+const brandThemePath = path.resolve(__dirname, "../styles/theme/artex.css");
 
-let globalContent = "";
+let brandContent = "";
 try {
-  globalContent = fs.readFileSync(globalStylesPath, "utf8");
+  brandContent = fs.readFileSync(brandThemePath, "utf8");
 } catch (err) {
-  console.error(`❌ Could not read globals.css at ${globalStylesPath}`);
+  console.error(`❌ Could not read the brand theme at ${brandThemePath}`);
   console.error(err);
   process.exit(1);
 }
 
-const defaultPrimary = readThemeColors(globalContent);
+const defaultPrimary = readThemeColors(brandContent);
 
-presets.unshift({ label: "Default", value: "default", primary: defaultPrimary });
+// The brand theme keeps the value "default", so a saved preference still finds it;
+// its label is the product name.
+presets.unshift({ label: "ARTEX", value: "default", primary: defaultPrimary });
 
-// The built-in preset is the only label shown in the UI language: emit it as t("Default")
-// so regenerating does not overwrite the translation call in theme.ts.
-const presetsSource = JSON.stringify(presets, null, 2).replace('"label": "Default"', '"label": t("Default")');
+const presetsSource = JSON.stringify(presets, null, 2);
 
 const generatedBlock = `// --- generated:themePresets:start ---
 

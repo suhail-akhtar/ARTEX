@@ -4,6 +4,7 @@ import Link from "next/link";
 
 import { useShallow } from "zustand/react/shallow";
 
+import { BrandMark } from "@/components/brand/brand-mark";
 import {
   Sidebar,
   SidebarContent,
@@ -14,6 +15,7 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 import { APP_CONFIG } from "@/config/app-config";
+import { BRAND } from "@/config/brand";
 import { useCurrentUser } from "@/hooks/use-current-user";
 import { sidebarItems } from "@/navigation/sidebar/sidebar-items";
 import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
@@ -40,14 +42,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild>
-              <Link prefetch={false} href="/function/tasks">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <picture className="contents">
-                  <source srcSet="/logo.webp" type="image/webp" />
-                  <img src="/logo.png" alt="ARTEX" width={40} height={40} className="shrink-0" />
-                </picture>
-                <span className="font-semibold text-base">{APP_CONFIG.name}</span>
+            <SidebarMenuButton asChild size="lg" className="hover:bg-transparent active:bg-transparent">
+              <Link prefetch={false} href="/function/tasks" aria-label={APP_CONFIG.name}>
+                <BrandMark size={28} title={null} className="size-7!" />
+                <span className="flex min-w-0 flex-col leading-tight">
+                  <span className="truncate font-semibold text-sm tracking-wide">{APP_CONFIG.name}</span>
+                  <span className="truncate text-muted-foreground text-xs">{BRAND.tagline}</span>
+                </span>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>

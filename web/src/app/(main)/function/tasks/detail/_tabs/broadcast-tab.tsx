@@ -31,6 +31,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Skeleton } from "@/components/ui/skeleton";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
+import { type Category, categoryChip, categoryFill, categoryOnFill, EXPLORE_KIND_CATEGORY } from "@/lib/categories";
 import { formatFactScopeChips, parseFactScope } from "@/lib/coverage-frontier";
 import { isUnverifiedFact } from "@/lib/dreamer";
 import { setVisibleInterval } from "@/lib/polling";
@@ -52,55 +53,20 @@ type KindMeta = { label: string; icon: LucideIcon; dot: string; chip: string };
 
 // The broadcast board's own display metadata, deliberately not reusing the exploration graph's copy: the graph is a topology view (node cards, edge colors),
 // the broadcast a stream view (timeline rows); the two differ in information density and color needs, so they evolve separately.
+// Kinds keep the exploration graph's category colours (src/lib/categories.ts).
+function kindMeta(label: string, icon: LucideIcon, c: Category): KindMeta {
+  return { label, icon, dot: `${categoryFill[c]} ${categoryOnFill[c]}`, chip: categoryChip[c] };
+}
+
 const KIND_META: Record<string, KindMeta> = {
-  begin: {
-    label: t("Start"),
-    icon: FlagIcon,
-    dot: "bg-slate-500",
-    chip: "bg-slate-500/15 text-slate-600 dark:text-slate-300",
-  },
-  task: {
-    label: t("Root task"),
-    icon: FlagIcon,
-    dot: "bg-slate-500",
-    chip: "bg-slate-500/15 text-slate-600 dark:text-slate-300",
-  },
-  goal: {
-    label: t("Goal"),
-    icon: TargetIcon,
-    dot: "bg-emerald-500",
-    chip: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-  },
-  intent: {
-    label: t("Intent"),
-    icon: CompassIcon,
-    dot: "bg-blue-500",
-    chip: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
-  },
-  fact: {
-    label: t("Fact"),
-    icon: FlaskConicalIcon,
-    dot: "bg-amber-500",
-    chip: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
-  },
-  finding: {
-    label: t("Vulnerability"),
-    icon: BugIcon,
-    dot: "bg-rose-500",
-    chip: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
-  },
-  hint: {
-    label: t("Hint"),
-    icon: LightbulbIcon,
-    dot: "bg-violet-500",
-    chip: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
-  },
-  digest: {
-    label: t("Digest"),
-    icon: LayersIcon,
-    dot: "bg-teal-500",
-    chip: "bg-teal-500/15 text-teal-600 dark:text-teal-400",
-  },
+  begin: kindMeta(t("Start"), FlagIcon, EXPLORE_KIND_CATEGORY.begin),
+  task: kindMeta(t("Root task"), FlagIcon, EXPLORE_KIND_CATEGORY.task),
+  goal: kindMeta(t("Goal"), TargetIcon, EXPLORE_KIND_CATEGORY.goal),
+  intent: kindMeta(t("Intent"), CompassIcon, EXPLORE_KIND_CATEGORY.intent),
+  fact: kindMeta(t("Fact"), FlaskConicalIcon, EXPLORE_KIND_CATEGORY.fact),
+  finding: kindMeta(t("Vulnerability"), BugIcon, EXPLORE_KIND_CATEGORY.finding),
+  hint: kindMeta(t("Hint"), LightbulbIcon, EXPLORE_KIND_CATEGORY.hint),
+  digest: kindMeta(t("Digest"), LayersIcon, EXPLORE_KIND_CATEGORY.digest),
 };
 
 // Filterable kinds. The start (fact/state=origin) is not listed separately; it is filtered together with "Fact".
@@ -118,22 +84,22 @@ const REL_LABEL: Record<string, string> = {
 // appear in the graph and broadcast, so they are defined here.
 const STATE_META: Record<string, Record<string, { label: string; tone: Tone }>> = {
   fact: {
-    origin: { label: t("Start"), tone: "slate" },
-    unverified: { label: t("Unverified"), tone: "amber" },
-    confirmed: { label: t("Confirmed"), tone: "green" },
-    dismissed: { label: t("Dismissed"), tone: "slate" },
+    origin: { label: t("Start"), tone: "subtle" },
+    unverified: { label: t("Unverified"), tone: "warning" },
+    confirmed: { label: t("Confirmed"), tone: "success" },
+    dismissed: { label: t("Dismissed"), tone: "subtle" },
   },
   finding: {
-    confirmed: { label: t("Confirmed"), tone: "red" },
-    dismissed: { label: t("Excluded"), tone: "slate" },
+    confirmed: { label: t("Confirmed"), tone: "danger" },
+    dismissed: { label: t("Excluded"), tone: "subtle" },
   },
   hint: {
-    active: { label: t("Pending adoption"), tone: "violet" },
-    consumed: { label: t("Adopted"), tone: "slate" },
+    active: { label: t("Pending adoption"), tone: "brand" },
+    consumed: { label: t("Adopted"), tone: "subtle" },
   },
   digest: {
-    active: { label: t("Active"), tone: "green" },
-    superseded: { label: t("Superseded"), tone: "slate" },
+    active: { label: t("Active"), tone: "success" },
+    superseded: { label: t("Superseded"), tone: "subtle" },
   },
 };
 
@@ -374,7 +340,7 @@ function BroadcastRow({
         <span className="absolute inset-y-0 w-px bg-border" />
         <span
           className={cn(
-            "relative mt-3.5 flex size-6 items-center justify-center rounded-full text-white ring-4 ring-background",
+            "relative mt-3.5 flex size-6 items-center justify-center rounded-full ring-4 ring-background",
             meta.dot,
           )}
         >
@@ -421,7 +387,7 @@ function BroadcastRow({
                 {factScope.warning && (
                   <span
                     title={factScope.warning}
-                    className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+                    className="rounded border border-warning/40 bg-warning-soft px-1.5 py-0.5 text-[11px] font-medium text-warning"
                   >
                     {t("Unscoped negative")}
                   </span>

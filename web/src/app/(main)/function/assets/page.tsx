@@ -71,13 +71,13 @@ import { useActiveCompanyID } from "@/stores/company/company-store";
 import { assetsPageReducer, initialAssetsPageState } from "./_state/assets-page.reducer";
 
 const METHOD_COLOR: Record<string, string> = {
-  GET: "bg-emerald-100 text-emerald-700",
-  POST: "bg-blue-100 text-blue-700",
-  PUT: "bg-amber-100 text-amber-700",
-  PATCH: "bg-orange-100 text-orange-700",
-  DELETE: "bg-red-100 text-red-700",
-  HEAD: "bg-purple-100 text-purple-700",
-  OPTIONS: "bg-slate-100 text-slate-600",
+  GET: "bg-success-soft text-success",
+  POST: "bg-info-soft text-info",
+  PUT: "bg-warning-soft text-warning",
+  PATCH: "bg-warning-soft text-warning",
+  DELETE: "bg-danger-soft text-danger",
+  HEAD: "bg-brand-subtle text-brand",
+  OPTIONS: "bg-subtle-soft text-subtle",
 };
 
 function MethodBadge({ method }: { method: string }) {
@@ -598,12 +598,7 @@ export default function AssetsPage() {
               const href = isHttp ? httpHref(a.url) : undefined;
               if (href) {
                 domainCell = (
-                  <a
-                    href={href}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-blue-600 hover:underline dark:text-blue-400"
-                  >
+                  <a href={href} target="_blank" rel="noreferrer" className="text-info hover:underline">
                     {a.domain || a.url}
                   </a>
                 );

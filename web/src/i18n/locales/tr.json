@@ -3166,5 +3166,6 @@
   "Undid an assistant step": "Asistan adımı geri alındı",
   "Added an LLM profile": "LLM profili eklendi",
   "Switched the active LLM profile": "Etkin LLM profili değiştirildi",
-  "Added an approval rule": "Onay kuralı eklendi"
+  "Added an approval rule": "Onay kuralı eklendi",
+  "Security testing console": "Güvenlik testi konsolu"
 }

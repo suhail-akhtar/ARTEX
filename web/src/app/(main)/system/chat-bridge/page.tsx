@@ -211,7 +211,7 @@ export default function ChatBridgePage() {
               )}
             </p>
             {form.enabled && chatCount === 0 && (
-              <p className="text-amber-600 text-xs dark:text-amber-400">
+              <p className="text-warning text-xs">
                 {t(
                   "No chat is allowed yet: the bot refuses every chat and replies with its chat ID. Add your chat ID here to start using it.",
                 )}
@@ -235,7 +235,7 @@ export default function ChatBridgePage() {
               )}
             </p>
             {form.enabled && groupAllowed && userCount === 0 && (
-              <p className="text-amber-600 text-xs dark:text-amber-400">
+              <p className="text-warning text-xs">
                 {t("A group is allowed but no user is: the bot refuses every member of that group.")}
               </p>
             )}

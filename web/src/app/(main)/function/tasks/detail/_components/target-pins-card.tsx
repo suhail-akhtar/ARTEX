@@ -60,7 +60,7 @@ export function TargetPinsCard({ taskId, targetGate }: { taskId: string; targetG
     <Card>
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2 text-base">
-          <MapPinIcon className="size-4 text-emerald-500" /> {t("Approved targets")}
+          <MapPinIcon className="size-4 text-success" /> {t("Approved targets")}
           <span className="font-normal text-muted-foreground text-xs">
             {t("(names an operator approved for this engagement and the addresses they resolved to)")}
           </span>

@@ -685,12 +685,8 @@ function AgentEditorTabs({ agentKey, onSaved }: { agentKey: string; onSaved?: ()
                 </DialogTitle>
                 <DialogDescription>
                   <span className="inline-flex items-center gap-3 text-xs">
-                    <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-red-600 dark:text-red-400">
-                      {t("- removed")}
-                    </span>
-                    <span className="rounded bg-green-500/15 px-1.5 py-0.5 text-green-600 dark:text-green-400">
-                      {t("+ added")}
-                    </span>
+                    <span className="rounded bg-danger-soft px-1.5 py-0.5 text-danger">{t("- removed")}</span>
+                    <span className="rounded bg-success-soft px-1.5 py-0.5 text-success">{t("+ added")}</span>
                   </span>
                 </DialogDescription>
               </DialogHeader>
@@ -990,8 +986,8 @@ function DiffView({ oldText, newText }: { oldText: string; newText: string }) {
           key={idx}
           className={cn(
             "whitespace-pre-wrap px-1",
-            l.type === "del" && "bg-red-500/15 text-red-700 dark:text-red-400",
-            l.type === "add" && "bg-green-500/15 text-green-700 dark:text-green-400",
+            l.type === "del" && "bg-danger-soft text-danger",
+            l.type === "add" && "bg-success-soft text-success",
             l.type === "same" && "text-muted-foreground",
           )}
         >

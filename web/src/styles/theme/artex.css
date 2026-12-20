@@ -1,0 +1,220 @@
+/*
+ * ARTEX brand theme: the default look of the console.
+ *
+ * Every colour the app draws comes from a variable in this file. Change the
+ * brand here, and only here: components never name a raw colour. The
+ * variables fall in three groups.
+ *
+ *   Surfaces   background, card, popover, sidebar, border, input, muted.
+ *   Brand      --brand (fills, links, focus), --brand-strong (brand text on
+ *              a tint), --brand-soft and --brand-subtle (tints), and
+ *              --brand-foreground (text on a brand fill). --primary, --ring
+ *              and the sidebar accent follow the brand.
+ *   Tones      success, warning, danger, critical, info and subtle. Each has
+ *              the tone itself (text and icons on any surface), -foreground
+ *              (text on a solid fill of the tone) and -soft (a tinted
+ *              background). See src/lib/status.ts for which tone each
+ *              backend status and severity uses.
+ *   Categories --cat-1 to --cat-8, the same three forms, for kinds that are
+ *              not a status. See src/lib/categories.ts.
+ *
+ * Contrast is checked by src/styles/theme/contrast.test.mjs (npm run
+ * test:theme): every text pair here must reach 4.5:1 in both modes, and
+ * control boundaries (checkbox and radio borders, the switch track) 3:1
+ * against the surfaces. Run it after any change.
+ *
+ * The other presets in src/styles/presets override the surfaces and the
+ * primary colour; tokens.css derives their brand tints from that primary.
+ */
+
+:root {
+  --radius: 0.5rem;
+
+  /* Surfaces */
+  --background: #f6f6f9;
+  --foreground: #16161e;
+  --card: #ffffff;
+  --card-foreground: #16161e;
+  --popover: #ffffff;
+  --popover-foreground: #16161e;
+  --secondary: #f1f1f5;
+  --secondary-foreground: #3a3a49;
+  --muted: #f1f1f5;
+  --muted-foreground: #656578;
+  --border: #e7e7ee;
+  --input: #e2e2ea;
+  --control-border: #8a8a9c;
+  --switch-off: var(--control-border);
+
+  /* Brand */
+  --brand: #6b34db;
+  --brand-strong: #5524be;
+  --brand-soft: #e8e1fb;
+  --brand-subtle: #f3effd;
+  --brand-foreground: #ffffff;
+  --brand-mark-from: #8a5cf0;
+  --brand-mark-to: #5a26c9;
+  --brand-mark-glyph: #ffffff;
+
+  --primary: var(--brand);
+  --primary-foreground: var(--brand-foreground);
+  --accent: var(--brand-subtle);
+  --accent-foreground: var(--brand-strong);
+  --ring: var(--brand);
+
+  /* Tones */
+  --success: #0a7a42;
+  --success-foreground: #ffffff;
+  --success-soft: #e7f6ee;
+  --warning: #a35a06;
+  --warning-foreground: #ffffff;
+  --warning-soft: #fdf2df;
+  --danger: #c4321f;
+  --danger-foreground: #ffffff;
+  --danger-soft: #fdf0ec;
+  --critical: #b42318;
+  --critical-foreground: #ffffff;
+  --critical-soft: #fdebe8;
+  --info: #175cd3;
+  --info-foreground: #ffffff;
+  --info-soft: #eaf2fe;
+  --subtle: #475467;
+  --subtle-foreground: #ffffff;
+  --subtle-soft: #eef1f5;
+
+  --destructive: var(--critical);
+  --destructive-foreground: var(--critical-foreground);
+
+  /*
+   * Categories: colours for kinds that are not a status (asset and node
+   * kinds, graph relations, workers). src/lib/categories.ts assigns them.
+   * Each has the colour (fills, text and icons on a surface), -foreground
+   * (text on a fill) and -soft (a tinted chip background).
+   */
+  --cat-1: #6d28d9; /* violet */
+  --cat-1-foreground: #ffffff;
+  --cat-1-soft: #f0eafb;
+  --cat-2: #1d4ed8; /* blue */
+  --cat-2-foreground: #ffffff;
+  --cat-2-soft: #e8edfb;
+  --cat-3: #0d6b63; /* teal */
+  --cat-3-foreground: #ffffff;
+  --cat-3-soft: #e7f0ef;
+  --cat-4: #9f4a08; /* amber */
+  --cat-4-foreground: #ffffff;
+  --cat-4-soft: #f5ede6;
+  --cat-5: #be185d; /* pink */
+  --cat-5-foreground: #ffffff;
+  --cat-5-soft: #f8e8ef;
+  --cat-6: #0b6782; /* cyan */
+  --cat-6-foreground: #ffffff;
+  --cat-6-soft: #e7f0f2;
+  --cat-7: #a21caf; /* fuchsia */
+  --cat-7-foreground: #ffffff;
+  --cat-7-soft: #f6e8f7;
+  --cat-8: #475569; /* slate */
+  --cat-8-foreground: #ffffff;
+  --cat-8-soft: #edeef0;
+
+  /* Graph and diagram backdrop */
+  --canvas: #f0f2f7;
+
+  /* Charts: categorical, led by the brand */
+  --chart-1: var(--brand);
+  --chart-2: var(--info);
+  --chart-3: var(--success);
+  --chart-4: #d99a1a;
+  --chart-5: var(--danger);
+
+  /* Sidebar */
+  --sidebar: #ffffff;
+  --sidebar-foreground: #3a3a49;
+  --sidebar-primary: var(--brand);
+  --sidebar-primary-foreground: var(--brand-foreground);
+  --sidebar-accent: var(--brand-subtle);
+  --sidebar-accent-foreground: var(--brand-strong);
+  --sidebar-border: #e7e7ee;
+  --sidebar-ring: var(--brand);
+
+  /* Fonts: the preference (data-font, default Inter) picks --font-sans */
+  --font-sans: var(--font-inter);
+}
+
+.dark {
+  /* Surfaces */
+  --background: #12141c;
+  --foreground: #eceef6;
+  --card: #191c26;
+  --card-foreground: #eceef6;
+  --popover: #191c26;
+  --popover-foreground: #eceef6;
+  --secondary: #1e2130;
+  --secondary-foreground: #c7cad8;
+  --muted: #1e2130;
+  --muted-foreground: #8f94aa;
+  --border: #282b3a;
+  --input: #32364a;
+  --control-border: #646a86;
+
+  /* Brand */
+  --brand: #9a7bf5;
+  --brand-strong: #b6a0fb;
+  --brand-soft: #2e2558;
+  --brand-subtle: #221b3d;
+  --brand-foreground: #12141c;
+
+  /* Tones */
+  --success: #3ecf85;
+  --success-foreground: #0c1f16;
+  --success-soft: #132b21;
+  --warning: #f0a83a;
+  --warning-foreground: #1f1503;
+  --warning-soft: #2d2210;
+  --danger: #ff9484;
+  --danger-foreground: #2a0e0b;
+  --danger-soft: #301a19;
+  --critical: #ff7b6f;
+  --critical-foreground: #2a0b09;
+  --critical-soft: #34171a;
+  --info: #79aaff;
+  --info-foreground: #0b1a33;
+  --info-soft: #15233c;
+  --subtle: #a8b1c4;
+  --subtle-foreground: #12141c;
+  --subtle-soft: #1f2330;
+
+  --chart-4: #f0c05a;
+
+  /* Categories */
+  --cat-1: #a78bfa;
+  --cat-1-foreground: #12141c;
+  --cat-1-soft: #302e48;
+  --cat-2: #60a5fa;
+  --cat-2-foreground: #12141c;
+  --cat-2-soft: #243248;
+  --cat-3: #2dd4bf;
+  --cat-3-foreground: #12141c;
+  --cat-3-soft: #1c393e;
+  --cat-4: #fbbf24;
+  --cat-4-foreground: #12141c;
+  --cat-4-soft: #3d3626;
+  --cat-5: #f472b6;
+  --cat-5-foreground: #12141c;
+  --cat-5-soft: #3c2a3d;
+  --cat-6: #22d3ee;
+  --cat-6-foreground: #12141c;
+  --cat-6-soft: #1a3946;
+  --cat-7: #e879f9;
+  --cat-7-foreground: #12141c;
+  --cat-7-soft: #3a2b48;
+  --cat-8: #94a3b8;
+  --cat-8-foreground: #12141c;
+  --cat-8-soft: #2d323d;
+
+  --canvas: #0e1017;
+
+  /* Sidebar */
+  --sidebar: #191c26;
+  --sidebar-foreground: #c7cad8;
+  --sidebar-border: #282b3a;
+}

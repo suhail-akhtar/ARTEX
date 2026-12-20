@@ -19,7 +19,7 @@ export function AttentionCount({ count, className }: { count: number; className?
   return (
     <span
       className={cn(
-        "flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-amber-500 px-1 font-semibold text-[10px] text-white leading-none shadow-sm ring-1 ring-amber-400/40",
+        "flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-warning px-1 font-semibold text-[10px] text-warning-foreground leading-none shadow-sm ring-1 ring-warning/40",
         className,
       )}
     >

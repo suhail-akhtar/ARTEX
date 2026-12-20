@@ -152,7 +152,7 @@ export function FindingEvidenceView({ finding }: { finding: Finding }) {
           <p className="text-muted-foreground">{t("(no evidence)")}</p>
         )}
         {finding.counterevidence?.trim() && (
-          <section className="border-amber-500/60 border-l-2 pl-3">
+          <section className="border-warning/60 border-l-2 pl-3">
             <h3 className="mb-1 font-medium">{t("Counterevidence")}</h3>
             <p className="whitespace-pre-wrap leading-relaxed">{finding.counterevidence}</p>
           </section>

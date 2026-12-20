@@ -159,12 +159,12 @@ function DataSourceCard({
         ) : (
           <>
             {!status.configured && (
-              <p className="text-amber-600 text-sm dark:text-amber-500">
+              <p className="text-warning text-sm">
                 {t("The data source is created but not configured; fill in the MCP URL and API key, then enable it.")}
               </p>
             )}
             {status.configured && !status.enabled && (
-              <p className="text-amber-600 text-sm dark:text-amber-500">
+              <p className="text-warning text-sm">
                 {t("The data source is configured but not enabled; it will be enabled automatically on save.")}
               </p>
             )}
@@ -207,7 +207,7 @@ function StatusBadge({ status, loading }: { status: SSStatus | null; loading: bo
   if (!status.enabled) return <Badge variant="outline">{t("Not enabled")}</Badge>;
   if (status.reachable)
     return (
-      <Badge className="bg-emerald-600 hover:bg-emerald-600">
+      <Badge className="bg-success text-success-foreground hover:bg-success">
         <CheckCircle2Icon className="mr-1 size-3" /> {t("Connected")}
       </Badge>
     );
@@ -479,7 +479,7 @@ function SyncResult({ result }: { result: Awaited<ReturnType<typeof api.ssSync>>
         </p>
       )}
       {result.warnings && result.warnings.length > 0 && (
-        <ul className="list-inside list-disc text-amber-600 dark:text-amber-500">
+        <ul className="list-inside list-disc text-warning">
           {result.warnings.map((wm) => (
             <li key={wm}>{wm}</li>
           ))}

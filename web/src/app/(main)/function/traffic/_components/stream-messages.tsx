@@ -57,8 +57,8 @@ function StreamMessageRow({ message }: { message: TrafficStreamMessage }) {
 
   if (message.type === "meta") {
     return (
-      <div className="mx-5 my-3 space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-3">
-        <div className="font-medium text-amber-700 text-xs dark:text-amber-400">
+      <div className="mx-5 my-3 space-y-1 rounded-md border border-warning/40 bg-warning-soft p-3">
+        <div className="font-medium text-warning text-xs">
           {t("#{seq} Recording limit reached: later messages were not stored", { seq: message.seq })}
         </div>
         <pre className={payloadClass}>{message.payload}</pre>

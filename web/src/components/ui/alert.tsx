@@ -11,6 +11,11 @@ const alertVariants = cva(
         default: "bg-card text-card-foreground",
         destructive:
           "bg-card text-destructive *:data-[slot=alert-description]:text-destructive/90 *:[svg]:text-current",
+        // Tones: a tinted panel whose icon carries the tone; the text stays readable.
+        info: "border-info/25 bg-info-soft text-foreground *:[svg]:text-info",
+        success: "border-success/25 bg-success-soft text-foreground *:[svg]:text-success",
+        warning: "border-warning/30 bg-warning-soft text-foreground *:[svg]:text-warning",
+        danger: "border-critical/25 bg-critical-soft text-foreground *:[svg]:text-critical",
       },
     },
     defaultVariants: {

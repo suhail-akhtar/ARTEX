@@ -68,13 +68,13 @@ const MOCK_LOGS: LogLine[] = [
 
 const levelTone: Record<LogLine["level"], string> = {
   info: "text-foreground/80",
-  warn: "text-amber-600 dark:text-amber-400",
-  error: "text-red-600 dark:text-red-400",
+  warn: "text-warning",
+  error: "text-danger",
 };
 const levelDot: Record<LogLine["level"], string> = {
   info: "bg-muted-foreground/40",
-  warn: "bg-amber-500",
-  error: "bg-red-500",
+  warn: "bg-warning",
+  error: "bg-danger",
 };
 
 function fmtTime(ts: string) {
@@ -222,8 +222,8 @@ export default function LogsPage() {
           </Button>
           <span className="ml-auto text-xs text-muted-foreground">
             {t("{count} lines", { count: counts.total })} ·{" "}
-            <span className="text-amber-600 dark:text-amber-400">{t("{count} warnings", { count: counts.warn })}</span>{" "}
-            · <span className="text-red-600 dark:text-red-400">{t("{count} errors", { count: counts.error })}</span>
+            <span className="text-warning">{t("{count} warnings", { count: counts.warn })}</span> ·{" "}
+            <span className="text-danger">{t("{count} errors", { count: counts.error })}</span>
           </span>
         </div>
 

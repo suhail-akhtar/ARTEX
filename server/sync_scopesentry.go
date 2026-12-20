@@ -137,6 +137,13 @@ func (s *Server) syncSSDatasource(w http.ResponseWriter, r *http.Request) {
 		m = &db.MCPServer{Name: scopeSentryMCPName, Transport: "http", Env: json.RawMessage(`{"X-API-Key":""}`)}
 	}
 	if body.URL != "" {
+		// The stored key belongs to the URL it was saved for, as with every
+		// other MCP secret (unmaskMCPEnv): a new URL needs the key entered
+		// again, or the save would hand the key to whatever answers there.
+		if m.ID != 0 && m.URL != "" && body.URL != m.URL && body.APIKey == "" && envHasValue(m.Env) {
+			writeErr(w, 400, "the ScopeSentry URL changed: enter api_key again; the stored key is not sent to a new URL")
+			return
+		}
 		m.URL = body.URL
 	}
 	if body.APIKey != "" {

@@ -50,6 +50,12 @@ var BuildVersion = "dev"
 // Server exposes the ARTEX backend over a JSON HTTP API for the shadcn/ui
 // frontend.
 type Server struct {
+	// events fans live changes out to every open console (GET /api/events).
+	events *eventHub
+	// internalAPI is the secured /api handler chain, for replaying a confirmed
+	// assistant proposal as the confirming operator (dispatchAsOperator).
+	internalAPI atomic.Value
+
 	dreamer       *dreamerService
 	dnslogService dnslogService
 	dnslogWG      sync.WaitGroup
@@ -233,6 +239,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		provByProfile:  map[int64]*provEntry{},
 		taskAgents:     map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
 		loginLimit: newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now)}
+	s.events = newEventHub()
 	s.llmHealth, s.llmHealthSync = newLLMHealthRegistry(ctx, m.pg)
 	for _, o := range opts {
 		o(s)
@@ -354,6 +361,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		if m.interceptor != nil {
 			go s.runChatBridgeApprovals(s.ctx) // approval requests pushed with Allow/Block buttons
 		}
+		go s.runEventListener(s.ctx)       // database change notices → GET /api/events
+		go s.runOperatorActionPrune(s.ctx) // operator action log retention
 		logSink.SetDB(ctx, m.pg) // restore last 100 log rows and enable async persistence
 	}
 	// precedence: persisted DB config > env.
@@ -1037,6 +1046,17 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/exploration/main-sessions", perm.Authenticated, s.mainSessions)
 	s.handle(mux, "POST /api/exploration/main-session/new", perm.Authenticated, s.newMainSession)
 	s.handle(mux, "GET /api/exploration/activity/stream", perm.Authenticated, s.streamActivity)
+	// One live stream for the whole console, and everything that waits for an operator.
+	s.handle(mux, "GET /api/events", perm.Authenticated, s.streamEvents)
+	s.handle(mux, "GET /api/attention", perm.Authenticated, s.getAttention)
+	// The assistant: app digest, proposals it prepared, and what it did.
+	s.handle(mux, "GET /api/assistant/state", perm.Authenticated, s.getAssistantState)
+	s.handle(mux, "GET /api/assistant/proposals", perm.Authenticated, s.listProposals)
+	s.handle(mux, "GET /api/assistant/proposals/{id}", perm.Authenticated, s.getProposal)
+	s.handle(mux, "POST /api/assistant/proposals/{id}/confirm", perm.Authenticated, s.confirmProposal)
+	s.handle(mux, "POST /api/assistant/proposals/{id}/dismiss", perm.Authenticated, s.dismissProposal)
+	s.handle(mux, "GET /api/assistant/actions", perm.Authenticated, s.listOperatorActions)
+	s.handle(mux, "POST /api/assistant/actions/{id}/undo", perm.Authenticated, s.undoOperatorAction)
 	s.handle(mux, "GET /api/exploration/activity/{seq}", perm.Authenticated, s.activityDetail)
 	s.handle(mux, "GET /api/exploration/tokens", perm.Authenticated, s.tokenStats)
 	s.handle(mux, "GET /api/tokens/daily", perm.Authenticated, s.tokenDailyStats)
@@ -1261,7 +1281,8 @@ func (s *Server) handlerFor(mux *apiMux) http.Handler {
 	// everything else is served by the embedded frontend (public — auth is
 	// enforced client-side and on the API). With the
 	// no-embed build the webui handler just 404s (run `next dev` separately).
-	securedAPI := cors(s.requireAuth(s.requirePerm(mux)))
+	securedAPI := cors(s.requireAuth(s.recordOperatorActions(mux, s.requirePerm(mux))))
+	s.internalAPI.Store(securedAPI)
 	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Posture is a live security snapshot. Set no-store before auth so counts
 		// and 401/503 responses cannot be reused from a browser or proxy cache.

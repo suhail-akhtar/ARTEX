@@ -62,11 +62,21 @@ type Conversation struct {
 	// TargetGate is the per-conversation opt-in of the approval gate for asset
 	// targets (a chat has no task). false (default) = no gate.
 	TargetGate bool `json:"target_gate"`
-	// Turbo is the per-conversation Turbo mode (on by default): while on,
+	// Turbo is the per-conversation Turbo mode (off by default): while on,
 	// approval requests of the conversation are accepted automatically and
 	// recorded as decided by turbo. Block rules and human-only asks still apply.
 	Turbo bool `json:"turbo"`
+	// Origin says where the conversation came from: chat (an operator opened
+	// it), trigger (an agent trigger fired) or retest (migration 0044).
+	Origin string `json:"origin"`
 }
+
+// Conversation origins (conversations.origin).
+const (
+	ConversationOriginChat    = "chat"
+	ConversationOriginTrigger = "trigger"
+	ConversationOriginRetest  = "retest"
+)
 
 // ConversationPatch updates only the fields whose pointers are non-nil.
 type ConversationPatch struct {
@@ -76,12 +86,12 @@ type ConversationPatch struct {
 	Turbo      *bool
 }
 
-const convCols = `id, agent_key, title, llm_profile_id, pinned_at, created_at, updated_at, target_gate, turbo`
+const convCols = `id, agent_key, title, llm_profile_id, pinned_at, created_at, updated_at, target_gate, turbo, origin`
 
 func scanConv(row interface{ Scan(...any) error }) (Conversation, error) {
 	var c Conversation
 	var pinnedAt sql.NullTime
-	err := row.Scan(&c.ID, &c.AgentKey, &c.Title, &c.LLMProfileID, &pinnedAt, &c.CreatedAt, &c.UpdatedAt, &c.TargetGate, &c.Turbo)
+	err := row.Scan(&c.ID, &c.AgentKey, &c.Title, &c.LLMProfileID, &pinnedAt, &c.CreatedAt, &c.UpdatedAt, &c.TargetGate, &c.Turbo, &c.Origin)
 	if pinnedAt.Valid {
 		c.Pinned = true
 		c.PinnedAt = &pinnedAt.Time
@@ -96,14 +106,27 @@ func (d *DB) CreateConversation(agentKey, title string, llmProfileID *int64) (*C
 }
 
 // CreateConversationGated is CreateConversation with the target-gate opt-in set
-// at creation (Turbo defaults to true).
+// at creation. Turbo starts off: trigger runs and retests read target-derived
+// text, so nothing they ask for is accepted without an operator unless one
+// turns Turbo on for that conversation.
 func (d *DB) CreateConversationGated(agentKey, title string, llmProfileID *int64, targetGate bool) (*Conversation, error) {
-	return d.CreateConversationWithOptions(agentKey, title, llmProfileID, targetGate, true)
+	return d.CreateConversationWithOptions(agentKey, title, llmProfileID, targetGate, false)
+}
+
+// CreateTriggerConversation opens the conversation an agent trigger runs in. It
+// is created like CreateConversationGated and marked as a trigger run, so the
+// chat list keeps it apart from the operator's own conversations.
+func (d *DB) CreateTriggerConversation(agentKey, title string, targetGate bool) (*Conversation, error) {
+	return d.createConversation(agentKey, title, nil, targetGate, false, ConversationOriginTrigger)
 }
 
 // CreateConversationWithOptions opens a new chat thread with explicit
 // target_gate and turbo settings.
 func (d *DB) CreateConversationWithOptions(agentKey, title string, llmProfileID *int64, targetGate, turbo bool) (*Conversation, error) {
+	return d.createConversation(agentKey, title, llmProfileID, targetGate, turbo, ConversationOriginChat)
+}
+
+func (d *DB) createConversation(agentKey, title string, llmProfileID *int64, targetGate, turbo bool, origin string) (*Conversation, error) {
 	tx, err := d.Begin()
 	if err != nil {
 		return nil, err
@@ -114,8 +137,8 @@ func (d *DB) CreateConversationWithOptions(agentKey, title string, llmProfileID 
 	// by this transaction before it takes a profile lock, matching DeleteProfile's
 	// child-row -> profile-row protocol.
 	c, err := scanConv(tx.QueryRow(`
-INSERT INTO conversations(agent_key, title, llm_profile_id, target_gate, turbo) VALUES ($1, $2, NULL, $3, $4)
-RETURNING `+convCols, agentKey, title, targetGate, turbo))
+INSERT INTO conversations(agent_key, title, llm_profile_id, target_gate, turbo, origin) VALUES ($1, $2, NULL, $3, $4, $5)
+RETURNING `+convCols, agentKey, title, targetGate, turbo, origin))
 	if err != nil {
 		return nil, err
 	}

@@ -81,6 +81,18 @@ func retargetGoal(goal, oldHost, newHost, newBaseURL string) string {
 	return strings.TrimSpace(goal) + " [Target: " + strings.TrimSpace(newBaseURL) + "]"
 }
 
+// retargetHost normalizes the old_host of a retarget: lower case, no trailing
+// dot, and no port or IPv6 brackets, so "10.0.0.1:3000" or "[::1]" names the
+// host the scope rows hold.
+func retargetHost(raw string) string {
+	h := strings.TrimSpace(raw)
+	if host, _, err := net.SplitHostPort(h); err == nil {
+		h = host
+	}
+	h = strings.TrimSuffix(strings.TrimPrefix(h, "["), "]")
+	return strings.ToLower(strings.TrimSuffix(h, "."))
+}
+
 func hostLabelByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
 }
@@ -93,7 +105,7 @@ func (d *DB) RetargetTask(ctx context.Context, taskID int64, oldHost, newBaseURL
 	if err != nil || u.Hostname() == "" {
 		return nil, fmt.Errorf("invalid new base URL %q", newBaseURL)
 	}
-	oldH := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(oldHost), "."))
+	oldH := retargetHost(oldHost)
 	newH := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(u.Hostname()), "."))
 	if oldH == "" {
 		return nil, fmt.Errorf("old_host is required")
@@ -155,6 +167,10 @@ func (d *DB) RetargetTask(ctx context.Context, taskID int64, oldHost, newBaseURL
 			}
 		}
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
 	rows.Close()
 	for _, gu := range goalUpds {
 		if _, err := tx.ExecContext(ctx, `UPDATE exploration_nodes SET payload=$1 WHERE id=$2`, gu.payload, gu.id); err != nil {
@@ -184,6 +200,10 @@ func (d *DB) RetargetTask(ctx context.Context, taskID int64, oldHost, newBaseURL
 			cUpds = append(cUpds, cUpd{id: id, text: updated})
 		}
 	}
+	if err := cRows.Err(); err != nil {
+		cRows.Close()
+		return nil, err
+	}
 	cRows.Close()
 	for _, cu := range cUpds {
 		if _, err := tx.ExecContext(ctx, `UPDATE task_constraints SET text=$1 WHERE id=$2`, cu.text, cu.id); err != nil {
@@ -195,6 +215,10 @@ func (d *DB) RetargetTask(ctx context.Context, taskID int64, oldHost, newBaseURL
 	// Replace task_scope entries matching oldH with newH. A host scope row keeps
 	// its host in the domain column (value is only for icp/keyword rows), and the
 	// coverage queries match on domain.
+	// An IP target is a kind='ip' row with the host prefix in net, so it is
+	// matched (and written) there: left in place, the old address stayed
+	// approved for egress, and the new one, written as a subdomain, never
+	// matched the task's IP assets.
 	delRes, err := tx.ExecContext(ctx, `DELETE FROM task_scope WHERE task_id=$1 AND kind IN ('root_domain','subdomain') AND LOWER(domain)=$2`, taskID, oldH)
 	if err != nil {
 		return nil, err
@@ -202,11 +226,26 @@ func (d *DB) RetargetTask(ctx context.Context, taskID int64, oldHost, newBaseURL
 	if n, _ := delRes.RowsAffected(); n > 0 {
 		res.ScopesUpdated += int(n)
 	}
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO task_scope(task_id, kind, domain, source, reason, expanded, approved_by_operator)
-VALUES ($1, 'subdomain', $2, 'manual', 'retargeted to new instance', FALSE, TRUE)
+	if c := ipToHostCIDR(oldH); c != "" {
+		delRes, err := tx.ExecContext(ctx, `DELETE FROM task_scope WHERE task_id=$1 AND kind='ip' AND net=$2::cidr`, taskID, c)
+		if err != nil {
+			return nil, err
+		}
+		if n, _ := delRes.RowsAffected(); n > 0 {
+			res.ScopesUpdated += int(n)
+		}
+	}
+	const upsertScope = `
+INSERT INTO task_scope(task_id, kind, domain, net, source, reason, expanded, approved_by_operator)
+VALUES ($1, $2, $3, $4::cidr, 'manual', 'retargeted to new instance', FALSE, TRUE)
 ON CONFLICT (task_id, kind, COALESCE(domain,''), COALESCE(net::text,''), COALESCE(company_id,0), COALESCE(value,''))
-DO UPDATE SET approved_by_operator = TRUE, source = 'manual', expanded = FALSE`, taskID, newH); err != nil {
+DO UPDATE SET approved_by_operator = TRUE, source = 'manual', expanded = FALSE`
+	if c := ipToHostCIDR(newH); c != "" {
+		_, err = tx.ExecContext(ctx, upsertScope, taskID, "ip", nil, c)
+	} else {
+		_, err = tx.ExecContext(ctx, upsertScope, taskID, "subdomain", newH, nil)
+	}
+	if err != nil {
 		return nil, err
 	}
 	res.ScopesUpdated++

@@ -265,7 +265,8 @@ function InterceptCard({ step, getDetail }: { step: Activity; getDetail: (seq: n
     }
   }
 
-  const inputStr = detail?.input ? JSON.stringify(detail.input).slice(0, 200) : null;
+  // The whole input, not a cut: the card's Allow approves all of it.
+  const inputStr = detail?.input ? JSON.stringify(detail.input, null, 2) : null;
 
   const row = pending
     ? { ...pending, status: decided || pending.status, conv_title: "", conv_agent_key: "", rule_name: "" }
@@ -284,7 +285,11 @@ function InterceptCard({ step, getDetail }: { step: Activity; getDetail: (seq: n
               </code>
               {pendingId && <span className="text-muted-foreground">#{pendingId}</span>}
             </div>
-            {inputStr && <p className="font-mono text-muted-foreground truncate">{inputStr}</p>}
+            {inputStr && (
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-muted-foreground">
+                {inputStr}
+              </pre>
+            )}
           </div>
         </div>
 

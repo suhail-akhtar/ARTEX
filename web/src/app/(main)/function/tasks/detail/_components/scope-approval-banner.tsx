@@ -130,7 +130,14 @@ export function ScopeApprovalBanner({ taskId }: { taskId: string }) {
         </Button>
       )}
       {pending.length > 1 && (
-        <Button size="xs" disabled={busy} onClick={() => void approve(pending)}>
+        // Approve all approves every entry, so it waits until the hidden
+        // ones are on screen: the agent adds entries, and a target can steer it.
+        <Button
+          size="xs"
+          disabled={busy || (collapsible && !expanded)}
+          title={collapsible && !expanded ? t("Expand to review every entry first") : undefined}
+          onClick={() => void approve(pending)}
+        >
           {t("Approve all")}
         </Button>
       )}

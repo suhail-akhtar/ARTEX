@@ -951,6 +951,7 @@
   "Expand approval #{id}": "Mở rộng phê duyệt #{id}",
   "Expand approval details": "Mở rộng chi tiết phê duyệt",
   "Expand details": "Mở rộng chi tiết",
+  "Expand to review every entry first": "Mở rộng để xem xét từng mục trước",
   "expand to allow or deny": "mở rộng để cho phép hoặc từ chối",
   "Expanded the tool call for approval #{id}": "Đã mở rộng lượt gọi công cụ của phê duyệt #{id}",
   "Experimental features": "Tính năng thử nghiệm",

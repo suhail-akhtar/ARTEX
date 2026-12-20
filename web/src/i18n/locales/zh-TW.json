@@ -951,6 +951,7 @@
   "Expand approval #{id}": "展開審批 #{id}",
   "Expand approval details": "展開審批詳情",
   "Expand details": "展開詳情",
+  "Expand to review every entry first": "請先展開並逐條檢查",
   "expand to allow or deny": "展開後允許或拒絕",
   "Expanded the tool call for approval #{id}": "已展開審批 #{id} 的工具呼叫",
   "Experimental features": "實驗功能",

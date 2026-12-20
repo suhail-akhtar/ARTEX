@@ -951,6 +951,7 @@
   "Expand approval #{id}": "展开审批 #{id}",
   "Expand approval details": "展开审批详情",
   "Expand details": "展开详情",
+  "Expand to review every entry first": "请先展开并逐条检查",
   "expand to allow or deny": "展开后允许或拒绝",
   "Expanded the tool call for approval #{id}": "已展开审批 #{id} 的工具调用",
   "Experimental features": "实验功能",

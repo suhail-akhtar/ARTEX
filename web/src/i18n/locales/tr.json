@@ -951,6 +951,7 @@
   "Expand approval #{id}": "#{id} onayını genişlet",
   "Expand approval details": "Onay ayrıntılarını genişlet",
   "Expand details": "Ayrıntıları genişlet",
+  "Expand to review every entry first": "Önce her girdiyi incelemek için genişletin",
   "expand to allow or deny": "izin vermek veya reddetmek için genişletin",
   "Expanded the tool call for approval #{id}": "#{id} onayının araç çağrısı genişletildi",
   "Experimental features": "Deneysel özellikler",

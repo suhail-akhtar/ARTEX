@@ -951,6 +951,7 @@
   "Expand approval #{id}": "Développer l'approbation #{id}",
   "Expand approval details": "Développer les détails de l'approbation",
   "Expand details": "Développer les détails",
+  "Expand to review every entry first": "Développez la liste pour vérifier chaque entrée d'abord",
   "expand to allow or deny": "développer pour autoriser ou refuser",
   "Expanded the tool call for approval #{id}": "Appel d'outil de l'approbation #{id} développé",
   "Experimental features": "Fonctionnalités expérimentales",

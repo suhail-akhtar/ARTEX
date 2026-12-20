@@ -841,6 +841,8 @@ export interface Conversation {
   pinned_at?: string | null;
   target_gate?: boolean;
   turbo?: boolean;
+  // chat = opened by an operator; trigger / retest = started by the platform.
+  origin?: "chat" | "trigger" | "retest";
   created_at: string;
   updated_at: string;
 }
@@ -2069,4 +2071,179 @@ export interface SharedBrowserInput {
 export interface InterceptPendingSummary {
   total: number;
   agents: { agent_name: string; count: number }[];
+}
+
+// ---- Live events, "Needs you" and the assistant (server/events.go, assistant_*.go) ----
+
+// One change notice from GET /api/events. "hello" and "resync" mean: refetch what you show.
+export interface LiveEvent {
+  seq?: number;
+  type: string;
+  task?: string;
+  conv?: number;
+  id?: number;
+  status?: string;
+  state?: string;
+  kind?: string;
+  severity?: string;
+}
+
+export interface AttentionApproval {
+  id: number;
+  tool: string;
+  agent: string;
+  task_id?: string;
+  task_name?: string;
+  conversation_id?: number;
+  conversation_title?: string;
+  preview: string;
+  reason: string;
+  rule_name?: string;
+  target?: string;
+  human_only: boolean;
+  created_at: string;
+  expires_at?: string;
+  on_timeout?: "allow" | "deny" | "";
+  wait_note: string;
+  risk: InterceptRisk;
+}
+
+export interface OperatorQuestion {
+  task_id: number;
+  task_name: string;
+  intent_id: number;
+  question: string;
+  asked_at: string;
+}
+
+export interface ScopeRequestCount {
+  task_id: number;
+  task_name: string;
+  pending: number;
+}
+
+export type ProposalKind =
+  | "start_task"
+  | "resume_task"
+  | "extend_task"
+  | "rerun_intent"
+  | "retest_finding"
+  | "message_worker"
+  | "decide_approval"
+  | "approve_scope"
+  | "remember";
+
+// The console page a dock message was sent from (server/assistant_context.go).
+export interface AssistantPageContext {
+  path: string;
+  title: string;
+  task_id?: string;
+  finding_id?: number;
+  selection?: string;
+}
+
+export interface AssistantNote {
+  id: number;
+  text: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface AssistantProposal {
+  id: number;
+  conversation_id?: number;
+  kind: ProposalKind;
+  title: string;
+  summary: string;
+  task_id?: number;
+  request: { method: string; path: string; body?: Record<string, unknown> };
+  status: "open" | "running" | "confirmed" | "dismissed" | "failed";
+  result?: { status?: number; error?: string; response?: unknown };
+  decided_by?: string;
+  decided_at?: string;
+  created_at: string;
+}
+
+export interface AttentionSnapshot {
+  approvals: AttentionApproval[];
+  scope: ScopeRequestCount[];
+  questions: OperatorQuestion[];
+  proposals: AssistantProposal[];
+  counts: { approvals: number; scope: number; questions: number; proposals: number; total: number };
+  generated_at: string;
+}
+
+export interface EngagementBrief {
+  id: string;
+  name: string;
+  status: string;
+  turbo: boolean;
+  target_gate: boolean;
+  run_seconds: number;
+  remaining_seconds?: number;
+  open_intents: number;
+  running_intents: number;
+  findings: number;
+  finished_at?: number;
+}
+
+export interface FindingBrief {
+  id: number;
+  task_id?: number;
+  name: string;
+  severity: string;
+  status: string;
+  created_at: string;
+}
+
+export interface AssistantState {
+  generated_at: string;
+  engagements: { active: EngagementBrief[]; finished: EngagementBrief[]; counts: Record<string, number> };
+  attention: AttentionSnapshot["counts"];
+  waiting: string[] | null;
+  findings: {
+    since: string;
+    new_by_severity: Record<string, number>;
+    newest: FindingBrief[] | null;
+    by_status: Record<string, number> | null;
+    need_triage: number;
+  };
+  health: { llm_configured: boolean; isolation?: string };
+  tokens_today: number;
+}
+
+export interface OperatorAction {
+  id: number;
+  created_at: string;
+  actor: string;
+  source: "ui" | "assistant" | "proposal" | "telegram";
+  action: string;
+  target: string;
+  summary: string;
+  status: number;
+  ok: boolean;
+  conversation_id?: number;
+  task_id?: number;
+  undo?: { label: string; method: string; path: string };
+  undone_at?: string;
+}
+
+export interface TargetPin {
+  id: number;
+  task_id?: number | null;
+  conversation_id?: number | null;
+  host: string;
+  port: number;
+  version: number;
+  pinned_ips: string[] | null;
+  resolver: string;
+  resolved_at: string;
+  status: string;
+  intercept_id?: number | null;
+  decided_by: string;
+  decided_from: string;
+  name_only_effective: boolean;
+  revoked_at?: string;
+  revoked_reason?: string;
+  created_at: string;
 }

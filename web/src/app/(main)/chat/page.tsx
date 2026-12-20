@@ -54,6 +54,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
+import { useLiveRefresh } from "@/hooks/use-live-refresh";
 import { useQueryState } from "@/hooks/use-query-state";
 import { useSideQuestions } from "@/hooks/use-side-questions";
 import { intlLocale, t } from "@/i18n";
@@ -61,6 +62,7 @@ import { api } from "@/lib/api";
 import { nextSelectedIdForAgentFilter, resolveDraftAgentKey } from "@/lib/chat-agent-filter";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
 import { formatBytes, formatTokens } from "@/lib/format";
+import { subscribeLive } from "@/lib/live-events";
 import { getLocalStorageValue, removeLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { updateQuery } from "@/lib/navigation";
 import { isBtwCommand } from "@/lib/side-questions";
@@ -97,23 +99,32 @@ interface AgentGroup {
 // groupByAgent buckets conversations by agent, preserving the incoming order
 // both inside a group and across groups. The server already sorts by updated_at
 // DESC, so first-appearance order == most-recently-active group first.
+// AUTOMATIONS_GROUP collects the threads the platform started on its own
+// (triggers, finding retests), so they do not crowd the operator's chats.
+const AUTOMATIONS_GROUP = "__automations";
+
 function groupByAgent(conversations: Conversation[], agentByKey: Map<string, Agent>): AgentGroup[] {
   const groups = new Map<string, AgentGroup>();
+  let automations: AgentGroup | null = null;
   for (const conversation of conversations) {
-    let group = groups.get(conversation.agent_key);
+    const automated = conversation.origin === "trigger" || conversation.origin === "retest";
+    let group: AgentGroup | null | undefined = automated ? automations : groups.get(conversation.agent_key);
     if (!group) {
-      group = {
-        key: conversation.agent_key,
-        name: agentByKey.get(conversation.agent_key)?.name || conversation.agent_key,
-        conversations: [],
-        runningCount: 0,
-      };
-      groups.set(conversation.agent_key, group);
+      group = automated
+        ? { key: AUTOMATIONS_GROUP, name: t("Automations"), conversations: [], runningCount: 0 }
+        : {
+            key: conversation.agent_key,
+            name: agentByKey.get(conversation.agent_key)?.name || conversation.agent_key,
+            conversations: [],
+            runningCount: 0,
+          };
+      if (automated) automations = group;
+      else groups.set(conversation.agent_key, group);
     }
     group.conversations.push(conversation);
     if (conversation.running) group.runningCount++;
   }
-  return [...groups.values()];
+  return automations ? [...groups.values(), automations] : [...groups.values()];
 }
 
 // LiveBadge is the small pulsing "live" chip reused from the task's main-agent
@@ -509,7 +520,7 @@ function ChatView({
   const loadingMoreRef = React.useRef(false); // guard: one scroll-up load at a time
   const agent = agents.find((a) => a.key === conv.agent_key);
   const currentProfileId = conv.llm_profile_id ?? null;
-  const turboOn = conv.turbo ?? true;
+  const turboOn = conv.turbo ?? false;
   const [turboBusy, setTurboBusy] = React.useState(false);
   const side = useSideQuestions(`/api/conversations/${conv.id}`);
 
@@ -583,33 +594,56 @@ function ChatView({
     if (conv.running) dispatch({ type: "transcriptChanged", patch: { running: true } });
   }, [conv.running]);
 
-  // poll while a turn is running: pull new steps after the cursor.
-  React.useEffect(() => {
-    if (!running) return;
-    let live = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = async () => {
-      let keepPolling = true;
-      try {
-        const r = await api.conversationMessages(conv.id, cursorRef.current);
-        if (!live) return;
-        dispatch({ type: "messagesPolled", items: r.items, running: r.running });
-        cursorRef.current = Math.max(cursorRef.current, r.cursor);
-        keepPolling = r.running;
-        if (!r.running) onTitleMaybeChanged(); // first-turn auto-title landed
-      } catch {
-        /* transient — keep polling */
-      } finally {
-        // Slow responses must not overlap another poll with the same cursor.
-        if (live && keepPolling) timer = setTimeout(() => void tick(), 1000);
+  // While a turn runs, pull new steps after the cursor whenever the live stream
+  // says the conversation changed (every second while the stream is down).
+  const tailInFlight = React.useRef(false);
+  const tailAgain = React.useRef(false);
+  const convIdRef = React.useRef(conv.id);
+  convIdRef.current = conv.id;
+  const tail = React.useCallback(async () => {
+    // Slow responses must not overlap another fetch with the same cursor.
+    if (tailInFlight.current) {
+      tailAgain.current = true;
+      return;
+    }
+    tailInFlight.current = true;
+    const id = conv.id;
+    try {
+      const r = await api.conversationMessages(id, cursorRef.current);
+      if (convIdRef.current !== id) return;
+      dispatch({ type: "messagesPolled", items: r.items, running: r.running });
+      cursorRef.current = Math.max(cursorRef.current, r.cursor);
+      if (!r.running) onTitleMaybeChanged(); // first-turn auto-title landed
+    } catch {
+      /* transient — the next notice or poll retries */
+    } finally {
+      tailInFlight.current = false;
+      if (tailAgain.current) {
+        tailAgain.current = false;
+        void tail();
       }
-    };
-    void tick();
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [running, conv.id, onTitleMaybeChanged]);
+    }
+  }, [conv.id, onTitleMaybeChanged]);
+  React.useEffect(() => {
+    if (running) void tail();
+  }, [running, tail]);
+  useLiveRefresh(["conversation.activity", "conversation.status"], tail, {
+    conv: conv.id,
+    enabled: running,
+    debounceMs: 120,
+    fallbackMs: 1000,
+    safetyMs: 5000,
+  });
+  // A trigger or another tab may start a turn here: follow it at once.
+  React.useEffect(
+    () =>
+      subscribeLive((event) => {
+        if (event.type === "conversation.status" && event.conv === conv.id && event.status === "running") {
+          dispatch({ type: "transcriptChanged", patch: { running: true } });
+        }
+      }),
+    [conv.id],
+  );
 
   const loadFocusPage = React.useCallback(
     (before: number) => api.conversationHistory(conv.id, before, HISTORY_PAGE),
@@ -1079,7 +1113,7 @@ function AgentGroupHeader({
       )}
     >
       <ChevronRightIcon className={cn("size-3 shrink-0 transition-transform", !collapsed && "rotate-90")} />
-      <Bot className="size-3 shrink-0" />
+      {group.key === AUTOMATIONS_GROUP ? <ZapIcon className="size-3 shrink-0" /> : <Bot className="size-3 shrink-0" />}
       <span className="min-w-0 flex-1 truncate">{group.name}</span>
       {collapsed && hasActive && (
         <span
@@ -1154,22 +1188,20 @@ export default function ChatPage() {
       });
   }, []);
 
-  // One list poll supplies runtime state for all sidebar rows, including the
-  // unselected ones. Await completion so slow requests do not overlap.
+  // One list read supplies runtime state for all sidebar rows, including the
+  // unselected ones: on load, on every conversation notice, and every 2 s
+  // while the live stream is down.
   React.useEffect(() => {
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      await reloadConvs();
-      if (!disposed) timer = setTimeout(() => void poll(), 2000);
-    }
-    void poll();
+    void reloadConvs();
     return () => {
-      disposed = true;
       conversationListSeq.current++;
-      clearTimeout(timer);
     };
   }, [reloadConvs]);
+  useLiveRefresh(["conversation.status", "conversation.activity"], reloadConvs, {
+    debounceMs: 500,
+    fallbackMs: 2000,
+    safetyMs: 30000,
+  });
 
   React.useEffect(() => {
     dispatch({ type: "selection/pruned", keep: convs.map((conversation) => conversation.id) });

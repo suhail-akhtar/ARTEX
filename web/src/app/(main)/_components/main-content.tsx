@@ -6,6 +6,8 @@ import { usePathname } from "next/navigation";
 
 import { X } from "lucide-react";
 
+import { AttentionButton } from "@/components/attention-button";
+import { mobileTabBarHidden } from "@/components/mobile-tab-bar";
 import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { t } from "@/i18n";
@@ -116,9 +118,18 @@ export function MainContent({ children }: { children: ReactNode }) {
             />
             <SearchDialog />
           </div>
+          <div className="flex items-center gap-1">
+            <AttentionButton />
+          </div>
         </div>
       </header>
-      <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden p-4 has-data-[content-padding=false]:p-0 md:p-6 md:has-data-[content-padding=false]:p-0">
+      <div
+        className={cn(
+          "min-h-0 min-w-0 flex-1 overflow-x-hidden p-4 has-data-[content-padding=false]:p-0 md:p-6 md:has-data-[content-padding=false]:p-0",
+          // Room for the phone tab bar.
+          !mobileTabBarHidden(pathname) && "max-md:pb-20",
+        )}
+      >
         {children}
       </div>
     </>

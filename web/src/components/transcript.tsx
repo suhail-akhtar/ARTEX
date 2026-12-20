@@ -2,7 +2,10 @@
 
 import * as React from "react";
 
+import Link from "next/link";
+
 import {
+  ArrowUpRightIcon,
   CheckIcon,
   ChevronDown,
   ChevronRight,
@@ -25,6 +28,7 @@ import {
 } from "@/components/_state/intercept-card.reducer";
 import { ApprovalDetail } from "@/components/approval-records";
 import { Markdown } from "@/components/markdown";
+import { ProposalCard } from "@/components/proposal-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -727,6 +731,50 @@ function AnswerBlock({ step, getDetail }: { step: Activity; getDetail: (seq: num
   );
 }
 
+// Assistant tools return a card instead of text: a proposal the operator
+// confirms, or a button to a console page. The id sits in the result's
+// one-line summary (server/assistant_proposals.go proposalCard).
+type AssistantCardRef = { card: "proposal"; id: number } | { card: "navigate"; href: string; label: string };
+
+function assistantCardOf(g: Extract<Group, { type: "tool" }>): AssistantCardRef | null {
+  const tool = g.use?.tool || g.result?.tool || "";
+  if (!g.result || g.result.is_error) return null;
+  if (tool !== "navigate" && !tool.startsWith("propose_")) return null;
+  const text = g.result.summary || "";
+  if (tool === "navigate") {
+    try {
+      const v = JSON.parse(text.slice(text.indexOf("{")));
+      if (v?.card === "navigate" && typeof v.href === "string" && /^\/(?!\/)/.test(v.href)) {
+        return { card: "navigate", href: v.href, label: String(v.label || v.href) };
+      }
+    } catch {
+      /* fall through: not a card */
+    }
+    return null;
+  }
+  const m = /"card":"proposal","proposal_id":(\d+)/.exec(text);
+  return m ? { card: "proposal", id: Number(m[1]) } : null;
+}
+
+function AssistantCard({ group }: { group: Extract<Group, { type: "tool" }>; getDetail: (seq: number) => Promise<string> }) {
+  const ref = assistantCardOf(group);
+  if (!ref) return null;
+  if (ref.card === "navigate") {
+    return (
+      <div className="my-1.5">
+        <Link
+          href={ref.href}
+          className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 font-medium text-primary text-xs hover:bg-muted"
+        >
+          <ArrowUpRightIcon className="size-3.5" />
+          {ref.label}
+        </Link>
+      </div>
+    );
+  }
+  return <ProposalCard id={ref.id} />;
+}
+
 // ExecView renders an agent execution replay (planner / worker / main agent) in
 // the compact, grouped, expand-to-detail format — thinking, tool calls/results,
 // and (for the main agent) the human turns. Worker lane chips show only when the
@@ -764,6 +812,8 @@ function ExecView({
           <UserRow key={"u" + g.key} step={g.step} intent={g.intent} getDetail={getDetail} />
         ) : g.type === "answer" ? (
           <AnswerBlock key={"a" + g.key} step={g.step} getDetail={getDetail} />
+        ) : g.type === "tool" && assistantCardOf(g) ? (
+          <AssistantCard key={"ac" + g.key} group={g} getDetail={getDetail} />
         ) : g.type === "tool" ? (
           <ToolBlock
             key={"t" + g.key}

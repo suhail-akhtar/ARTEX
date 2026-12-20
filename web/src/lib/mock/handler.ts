@@ -2659,6 +2659,33 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     if (m === "POST") throw new Error("demo mode does not support side questions");
   }
 
+  // ── Assistant and "Needs you": nothing waits in the demo ──
+  if (path === "/attention" && m === "GET")
+    return {
+      approvals: [],
+      scope: [],
+      questions: [],
+      proposals: [],
+      counts: { approvals: 0, scope: 0, questions: 0, proposals: 0, total: 0 },
+      generated_at: new Date().toISOString(),
+    };
+  if (path === "/assistant/state" && m === "GET")
+    return {
+      generated_at: new Date().toISOString(),
+      engagements: { active: [], finished: [], counts: {} },
+      attention: { approvals: 0, scope: 0, questions: 0, proposals: 0, total: 0 },
+      waiting: null,
+      findings: { since: new Date().toISOString(), new_by_severity: {}, newest: null, by_status: null, need_triage: 0 },
+      health: { llm_configured: false },
+      tokens_today: 0,
+    };
+  if (path === "/assistant/proposals" && m === "GET") return { proposals: [] };
+  if (path === "/assistant/actions" && m === "GET") return { actions: [] };
+  if (path === "/assistant/notes" && m === "GET") return { notes: [] };
+  if (path === "/assistant/notes" && m === "POST") throw new Error("demo mode does not save notes");
+  if (seg[0] === "assistant" && m === "POST") throw new Error("demo mode does not run assistant actions");
+  if (seg[0] === "tasks" && seg[2] === "target-pins" && m === "GET") return { pins: [] };
+
   // ── Write fallback: succeed without persisting ──
   if (["POST", "PUT", "PATCH", "DELETE"].includes(m)) return { ok: true };
 

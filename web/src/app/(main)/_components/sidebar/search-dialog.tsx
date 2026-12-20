@@ -4,7 +4,7 @@ import * as React from "react";
 
 import { useRouter } from "next/navigation";
 
-import { Search } from "lucide-react";
+import { Search, SparklesIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +18,7 @@ import {
   CommandSeparator,
 } from "@/components/ui/command";
 import { t } from "@/i18n";
+import { openAssistant } from "@/lib/assistant-events";
 import type { NavMainItem } from "@/navigation/sidebar/sidebar-items";
 import { sidebarItems } from "@/navigation/sidebar/sidebar-items";
 
@@ -149,6 +150,23 @@ export function SearchDialog() {
           <CommandInput placeholder={t("Search dashboards, users, and more…")} value={query} onValueChange={setQuery} />
           <CommandList>
             <CommandEmpty>{t("No results found.")}</CommandEmpty>
+            {query.trim() ? (
+              // Anything typed here can go to the assistant as a question or an order.
+              <CommandGroup heading={t("Assistant")} forceMount>
+                <CommandItem
+                  forceMount
+                  value={`assistant ${query}`}
+                  onSelect={() => {
+                    const prompt = query.trim();
+                    handleOpenChange(false);
+                    openAssistant({ prompt, send: true });
+                  }}
+                >
+                  <SparklesIcon />
+                  <span className="truncate">{t("Ask the assistant: {query}", { query: query.trim() })}</span>
+                </CommandItem>
+              </CommandGroup>
+            ) : null}
             {query ? renderGroups(searchItems) : renderGroups(recommendations)}
           </CommandList>
         </Command>

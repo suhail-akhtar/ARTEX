@@ -29,9 +29,8 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { t } from "@/i18n";
-import { api } from "@/lib/api";
+import { useAttention } from "@/hooks/use-attention";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
-import { setVisibleInterval } from "@/lib/polling";
 import { cn } from "@/lib/utils";
 import type {
   NavBadge,
@@ -214,27 +213,11 @@ function NavItem({ item, isItemActive, isSubItemActive, isSubmenuOpen }: NavItem
   );
 }
 
-// InterceptPendingBadge polls /api/intercept/pending every 5 s and shows a red
-// count badge when there are unresolved approval requests.
-function InterceptPendingBadge() {
-  const [count, setCount] = React.useState(0);
-  React.useEffect(() => {
-    let live = true;
-    async function poll() {
-      try {
-        const list = await api.interceptPending();
-        if (live) setCount(list.length);
-      } catch {
-        /* ignore */
-      }
-    }
-    void poll();
-    const stopPolling = setVisibleInterval(poll, 5000);
-    return () => {
-      live = false;
-      stopPolling();
-    };
-  }, []);
+// AttentionNavBadge shows a live count from the shared "Needs you" snapshot:
+// open approvals on Approval Records, everything waiting on Needs you.
+function AttentionNavBadge({ which }: { which: "approvals" | "total" }) {
+  const { data } = useAttention();
+  const count = data ? data.counts[which] : 0;
   if (count === 0) return null;
   return (
     <SidebarMenuBadge className="flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-semibold leading-none text-white shadow-sm ring-1 ring-amber-400/40">
@@ -257,7 +240,13 @@ function NavLinkItem({ item, isActive, showIconFallback }: NavLinkItemProps) {
           <span>{item.title}</span>
         </Link>
       </SidebarMenuButton>
-      {item.id === "approvals" ? <InterceptPendingBadge /> : <NavItemBadge badge={item.badge} />}
+      {item.id === "approvals" ? (
+        <AttentionNavBadge which="approvals" />
+      ) : item.id === "inbox" ? (
+        <AttentionNavBadge which="total" />
+      ) : (
+        <NavItemBadge badge={item.badge} />
+      )}
     </SidebarMenuItem>
   );
 }

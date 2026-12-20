@@ -59,6 +59,7 @@ import type {
   TaskScopeRow,
 } from "@/lib/types";
 
+import { TargetPinsCard } from "../_components/target-pins-card";
 import { initialOverviewTabState, overviewTabReducer } from "../_state/overview-tab.reducer";
 import {
   initialTaskInterceptRulesCardState,
@@ -805,6 +806,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         </CardContent>
       </Card>
       <TaskInterceptRulesCard taskId={taskId} />
+      <TargetPinsCard taskId={taskId} targetGate={task?.target_gate === true} />
       {task?.task_mode === "coverage" && frontier && (
         <Card>
           <CardHeader>

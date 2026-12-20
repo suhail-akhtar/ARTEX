@@ -4,7 +4,11 @@ import type { ReactNode } from "react";
 import * as React from "react";
 
 import { AppSidebar } from "@/app/(main)/_components/sidebar/app-sidebar";
+import { AssistantDock } from "@/components/assistant-dock";
+import { MobileTabBar } from "@/components/mobile-tab-bar";
+import { ProactiveNotices } from "@/components/proactive-notices";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { AttentionLive } from "@/hooks/use-attention";
 import { auth } from "@/lib/auth";
 import { getClientCookie } from "@/lib/cookie.client";
 import {
@@ -68,6 +72,8 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
         } as React.CSSProperties
       }
     >
+      <AttentionLive />
+      <ProactiveNotices />
       <AppSidebar variant={variant} collapsible={collapsible} />
       <SidebarInset
         className={cn(
@@ -81,6 +87,8 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
       >
         <MainContent>{children}</MainContent>
       </SidebarInset>
+      <AssistantDock />
+      <MobileTabBar />
     </SidebarProvider>
   );
 }

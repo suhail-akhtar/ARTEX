@@ -10,7 +10,9 @@ test("mention trigger supports kind aliases and cursor placement without hijacki
 });
 
 test("categories, kind aliases, IP and keyword search", () => {
-  assert.equal(mentionSearch("").categories.length, 9);
+  assert.equal(mentionSearch("").categories.length, 10);
+  assert.equal(mentionSearch("task shop").kind, "task");
+  assert.equal(mentionSearch("engagement shop").query, "shop");
   assert.equal(mentionSearch("f").categories[0].kind, "finding");
   assert.equal(mentionSearch("finding").kind, "finding");
   assert.equal(mentionSearch("finding SQL injection").query, "SQL injection");
@@ -28,4 +30,5 @@ test("tokens roundtrip labels and removing one reference preserves its neighbors
   assert.equal(selected[0].label, "finding #12 · Title (1) Description");
   const next = value.slice(0, selected[0].start) + value.slice(selected[0].start + selected[0].token.length);
   assert.equal(selectedMentions(next)[0].token, second);
+  assert.equal(selectedMentions(mentionToken({ kind: "task", id: 7, label: "Shop API" }))[0].label, "task #7 · Shop API");
 });

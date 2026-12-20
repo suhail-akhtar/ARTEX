@@ -9,6 +9,7 @@ import {
   FolderOpen,
   FolderSync,
   Globe,
+  Inbox,
   LayoutDashboard,
   type LucideIcon,
   MessageSquare,
@@ -72,6 +73,7 @@ export const sidebarItems: NavGroup[] = [
     items: [
       { id: "dashboard", title: t("Dashboard"), url: "/dashboard", icon: LayoutDashboard },
       { id: "chat", title: t("Chat"), url: "/chat", icon: MessageSquare },
+      { id: "inbox", title: t("Needs you"), url: "/inbox", icon: Inbox },
     ],
   },
   {

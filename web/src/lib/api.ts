@@ -1,4 +1,13 @@
 import type { LLMCachePolicy, LLMPolicyInput } from "@/lib/types";
+import type {
+  AssistantNote,
+  AssistantPageContext,
+  AssistantProposal,
+  AssistantState,
+  AttentionSnapshot,
+  OperatorAction,
+  TargetPin,
+} from "@/lib/types";
 // Real backend client. /api/* is proxied to the Go backend (next.config rewrites).
 // Returns the domain types in lib/types.ts. Shapes match the backend handlers;
 // a few fields the backend serializes differently (e.g. created_at as a unix int)
@@ -1487,8 +1496,10 @@ export const api = {
   },
   conversationMsgDetail: (id: number, seq: number) =>
     get<{ detail: string }>(`/conversations/${id}/messages/${seq}`).then((r) => r.detail ?? ""),
-  sendConversationMessage: (id: number, message: string, attachments?: ChatAttachment[]) =>
-    post<{ status: string }>(`/conversations/${id}/messages`, { message, attachments }),
+  // page: the console page the message was sent from (the assistant dock); the
+  // assistant reads it as "this".
+  sendConversationMessage: (id: number, message: string, attachments?: ChatAttachment[], page?: AssistantPageContext) =>
+    post<{ status: string }>(`/conversations/${id}/messages`, { message, attachments, page }),
   stopConversation: (id: number) => post<{ status: string }>(`/conversations/${id}/stop`, {}),
   saveAgentPrompt: (key: string, template: string, note = "") =>
     put<{ version: number }>(`/agents/${key}/prompt`, { template, note }),
@@ -1763,4 +1774,33 @@ export const api = {
   // ledger, exact per call, covering per-agent bindings / pooling / interrupted spend).
   tokensByModel: (task: string) =>
     get<{ models: ModelTokenStat[] }>(`/llm/records/by-model?task=${encodeURIComponent(task)}`),
+
+  // ---- "Needs you" and the assistant ----
+  attention: () => get<AttentionSnapshot>("/attention"),
+  assistantState: () => get<AssistantState>("/assistant/state"),
+  proposals: (status = "", conversation = 0, limit = 50) => {
+    const q = new URLSearchParams({ limit: String(limit) });
+    if (status) q.set("status", status);
+    if (conversation > 0) q.set("conversation", String(conversation));
+    return get<{ proposals: AssistantProposal[] }>(`/assistant/proposals?${q}`).then((r) => arr(r.proposals));
+  },
+  proposal: (id: number) => get<AssistantProposal>(`/assistant/proposals/${id}`),
+  confirmProposal: (id: number, edits?: Record<string, string>) =>
+    post<AssistantProposal>(`/assistant/proposals/${id}/confirm`, edits ? { edits } : {}),
+  dismissProposal: (id: number) => post<AssistantProposal>(`/assistant/proposals/${id}/dismiss`, {}),
+  operatorActions: (source = "", before = 0, limit = 50) => {
+    const q = new URLSearchParams({ limit: String(limit) });
+    if (source) q.set("source", source);
+    if (before > 0) q.set("before", String(before));
+    return get<{ actions: OperatorAction[] }>(`/assistant/actions?${q}`).then((r) => arr(r.actions));
+  },
+  undoOperatorAction: (id: number) => post<{ ok: boolean }>(`/assistant/actions/${id}/undo`, {}),
+  assistantNotes: () => get<{ notes: AssistantNote[] }>("/assistant/notes").then((r) => arr(r.notes)),
+  addAssistantNote: (text: string) => post<AssistantNote>("/assistant/notes", { text }),
+  deleteAssistantNote: (id: number) => del<{ deleted: number }>(`/assistant/notes/${id}`),
+  // Approved target pins of a task: which addresses a target name was approved for.
+  taskTargetPins: (taskId: string) =>
+    get<{ pins: TargetPin[] }>(`/tasks/${encodeURIComponent(taskId)}/target-pins`).then((r) => arr(r.pins)),
+  revokeTaskTargetPin: (taskId: string, pinId: number) =>
+    post<TargetPin>(`/tasks/${encodeURIComponent(taskId)}/target-pins/${pinId}/revoke`, {}),
 };

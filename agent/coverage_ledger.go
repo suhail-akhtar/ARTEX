@@ -79,12 +79,10 @@ func (t *ToolSet) recordCoverage() actool.CoreTool {
 // seconds, a dash, four digits).
 var coverageTrafficIDRe = regexp.MustCompile(`\b[0-9]{10}-[0-9]{4}\b`)
 
-// checkCitedTraffic refuses a clean result whose evidence cites a traffic id
-// the live capture does not hold for the current task: that citation shows no
-// test, and the entry would close its coverage cell. Evidence citing no traffic
-// id is left alone, and so is a tool set with no capture wired. A failed lookup
-// refuses.
-func (t *ToolSet) checkCitedTraffic(ctx context.Context, evidence string) error {
+// taskTrafficCheck returns a check that a traffic id is an exchange the live
+// capture holds for the current task, or nil when the tool set has no capture
+// wired.
+func (t *ToolSet) taskTrafficCheck(ctx context.Context) func(ctx context.Context, id string) (bool, error) {
 	taskID := t.taskID
 	if taskID <= 0 {
 		if ri := RunInfoFrom(ctx); ri.TaskID > 0 {
@@ -108,6 +106,16 @@ func (t *ToolSet) checkCitedTraffic(ctx context.Context, evidence string) error 
 	case t.trafficProofChecker != nil:
 		check = t.trafficProofChecker
 	}
+	return check
+}
+
+// checkCitedTraffic refuses a clean result whose evidence cites a traffic id
+// the live capture does not hold for the current task: that citation shows no
+// test, and the entry would close its coverage cell. Evidence citing no traffic
+// id is left alone, and so is a tool set with no capture wired. A failed lookup
+// refuses.
+func (t *ToolSet) checkCitedTraffic(ctx context.Context, evidence string) error {
+	check := t.taskTrafficCheck(ctx)
 	if check == nil {
 		return nil
 	}

@@ -2,10 +2,13 @@
 
 import { type ComponentPropsWithoutRef, createContext, useContext } from "react";
 
+import Link from "next/link";
+
 import { ImageOff } from "lucide-react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { isConsolePath, linkifyChatRefs } from "@/lib/chat-links";
 import { httpHref } from "@/lib/http-href";
 
 const PreContext = createContext(false);
@@ -123,11 +126,55 @@ const components: Components = {
   h4: ({ node, ...p }) => <div className="mt-1.5 text-sm font-medium text-foreground/90" {...p} />,
 };
 
-export function Markdown({ text, semanticHeadings = false }: { text: string; semanticHeadings?: boolean }) {
+// Assistant answers: clear heading steps, roomier lists, and console paths
+// (including linked finding / engagement references) open in the same tab.
+const chatComponents: Components = {
+  ...documentComponents,
+  h1: ({ node, ...p }) => <div className="mt-3 font-semibold text-base tracking-tight" {...p} />,
+  h2: ({ node, ...p }) => <div className="mt-3 font-semibold text-[0.95rem]" {...p} />,
+  h3: ({ node, ...p }) => <div className="mt-2.5 font-semibold text-sm" {...p} />,
+  h4: ({ node, ...p }) => <div className="mt-2 font-semibold text-muted-foreground text-xs uppercase" {...p} />,
+  p: ({ node, ...p }) => <p className="leading-relaxed" {...p} />,
+  ul: ({ node, ...p }) => <ul className="my-1.5 list-disc space-y-1.5 pl-5 marker:text-muted-foreground" {...p} />,
+  ol: ({ node, ...p }) => <ol className="my-1.5 list-decimal space-y-1.5 pl-5 marker:text-muted-foreground" {...p} />,
+  li: ({ node, ...p }) => <li className="pl-0.5 leading-relaxed" {...p} />,
+  a: ({ node, href, children, ...p }) =>
+    isConsolePath(href) ? (
+      <Link
+        href={href}
+        prefetch={false}
+        className="font-medium text-brand-strong underline decoration-brand/40 underline-offset-2 hover:decoration-brand"
+      >
+        {children}
+      </Link>
+    ) : (
+      <a className="text-primary underline underline-offset-2" href={href} target="_blank" rel="noreferrer" {...p}>
+        {children}
+      </a>
+    ),
+};
+
+export function Markdown({
+  text,
+  semanticHeadings = false,
+  variant = "default",
+}: {
+  text: string;
+  semanticHeadings?: boolean;
+  variant?: "default" | "chat";
+}) {
+  const chat = variant === "chat";
   return (
-    <div className="min-w-0 space-y-1.5 text-sm [&>*:first-child]:mt-0">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={semanticHeadings ? documentComponents : components}>
-        {text}
+    <div
+      className={
+        chat ? "min-w-0 space-y-2 text-sm [&>*:first-child]:mt-0" : "min-w-0 space-y-1.5 text-sm [&>*:first-child]:mt-0"
+      }
+    >
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={chat ? chatComponents : semanticHeadings ? documentComponents : components}
+      >
+        {chat ? linkifyChatRefs(text) : text}
       </ReactMarkdown>
     </div>
   );

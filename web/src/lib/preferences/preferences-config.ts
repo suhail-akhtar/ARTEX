@@ -13,7 +13,7 @@
 
 import type { FontKey } from "@/lib/fonts/registry";
 
-import type { ContentLayout, NavbarStyle, SidebarCollapsible, SidebarVariant } from "./layout";
+import type { ContentLayout, Density, NavbarStyle, SidebarCollapsible, SidebarVariant } from "./layout";
 import type { ThemeMode, ThemePreset } from "./theme";
 
 export type PreferencePersistence = "none" | "client-cookie" | "server-cookie" | "localStorage";
@@ -26,6 +26,7 @@ export type PreferenceValueMap = {
   theme_preset: ThemePreset;
   font: FontKey;
   content_layout: ContentLayout;
+  density: Density;
   navbar_style: NavbarStyle;
   sidebar_variant: SidebarVariant;
   sidebar_collapsible: SidebarCollapsible;
@@ -70,6 +71,7 @@ export const PREFERENCE_DEFAULTS: PreferenceValueMap = {
   theme_preset: "default",
   font: "inter",
   content_layout: "full-width",
+  density: "compact",
   navbar_style: "sticky",
   sidebar_variant: "floating",
   sidebar_collapsible: "icon",
@@ -84,6 +86,7 @@ export const PREFERENCE_PERSISTENCE: PreferencePersistenceConfig = {
   theme_preset: "client-cookie",
   font: "client-cookie",
   content_layout: "client-cookie",
+  density: "client-cookie",
   navbar_style: "client-cookie",
   sidebar_variant: "client-cookie", // layout-critical → cannot be "localStorage"
   sidebar_collapsible: "client-cookie", // layout-critical → cannot be "localStorage"

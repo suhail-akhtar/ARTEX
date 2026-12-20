@@ -10,9 +10,10 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { LOCALES, type Locale, locale, setLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { type FontKey, fontOptions } from "@/lib/fonts/registry";
-import type { ContentLayout, NavbarStyle, SidebarCollapsible, SidebarVariant } from "@/lib/preferences/layout";
+import type { ContentLayout, Density, NavbarStyle, SidebarCollapsible, SidebarVariant } from "@/lib/preferences/layout";
 import {
   applyContentLayout,
+  applyDensity,
   applyFont,
   applyNavbarStyle,
   applySidebarCollapsible,
@@ -59,6 +60,8 @@ export function LayoutControls({
   const setThemePreset = usePreferencesStore((s) => s.setThemePreset);
   const contentLayout = usePreferencesStore((s) => s.contentLayout);
   const setContentLayout = usePreferencesStore((s) => s.setContentLayout);
+  const density = usePreferencesStore((s) => s.density);
+  const setDensity = usePreferencesStore((s) => s.setDensity);
   const navbarStyle = usePreferencesStore((s) => s.navbarStyle);
   const setNavbarStyle = usePreferencesStore((s) => s.setNavbarStyle);
   const variant = usePreferencesStore((s) => s.sidebarVariant);
@@ -85,6 +88,13 @@ export function LayoutControls({
     applyContentLayout(layout);
     setContentLayout(layout);
     void persistPreference("content_layout", layout);
+  };
+
+  const onDensityChange = (value: Density | "") => {
+    if (!value) return;
+    applyDensity(value);
+    setDensity(value);
+    void persistPreference("density", value);
   };
 
   const onNavbarStyleChange = (style: NavbarStyle | "") => {
@@ -119,6 +129,7 @@ export function LayoutControls({
     onThemePresetChange(PREFERENCE_DEFAULTS.theme_preset);
     onThemeModeChange(PREFERENCE_DEFAULTS.theme_mode);
     onContentLayoutChange(PREFERENCE_DEFAULTS.content_layout);
+    onDensityChange(PREFERENCE_DEFAULTS.density);
     onNavbarStyleChange(PREFERENCE_DEFAULTS.navbar_style);
     onSidebarStyleChange(PREFERENCE_DEFAULTS.sidebar_variant);
     onSidebarCollapseModeChange(PREFERENCE_DEFAULTS.sidebar_collapsible);
@@ -256,6 +267,28 @@ export function LayoutControls({
                 </ToggleGroupItem>
                 <ToggleGroupItem value="full-width" aria-label={t("Full Width")}>
                   {t("Full Width")}
+                </ToggleGroupItem>
+              </ToggleGroup>
+            </div>
+
+            <div className="space-y-1">
+              <div id={`${id}-density`} className="select-none font-medium text-xs leading-none">
+                {t("Density")}
+              </div>
+              <ToggleGroup
+                aria-labelledby={`${id}-density`}
+                size="sm"
+                spacing={0}
+                variant="outline"
+                type="single"
+                value={density}
+                onValueChange={onDensityChange}
+              >
+                <ToggleGroupItem value="compact" aria-label={t("Compact")}>
+                  {t("Compact")}
+                </ToggleGroupItem>
+                <ToggleGroupItem value="comfortable" aria-label={t("Comfortable")}>
+                  {t("Comfortable")}
                 </ToggleGroupItem>
               </ToggleGroup>
             </div>

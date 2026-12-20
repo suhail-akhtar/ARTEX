@@ -11,6 +11,7 @@ light and dark mode.
 | Brand and surface colours, status tones, category colours | `src/styles/theme/artex.css` | `npm run test:theme` |
 | The mark's colours outside the app (favicon, README logo) | `markColors` in `src/config/brand.ts` | `npm run generate:icons` |
 | Default font, theme mode or layout | `PREFERENCE_DEFAULTS` in `src/lib/preferences/preferences-config.ts` | |
+| Text and spacing size (density) | the `:root[data-density="compact"]` rule in `tokens.css`; the default in `PREFERENCE_DEFAULTS.density` | |
 | Which tone a backend status uses | `src/lib/status.ts` | `npm run test:status` |
 | Which colour a kind (asset, graph node, worker) uses | `src/lib/categories.ts` | |
 | Add a selectable theme | a new file in `src/styles/presets/`, imported in `src/app/globals.css` | `npm run generate:presets` |

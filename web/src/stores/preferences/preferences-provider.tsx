@@ -7,6 +7,7 @@ import { type StoreApi, useStore } from "zustand";
 import { type FontKey, fontRegistry } from "@/lib/fonts/registry";
 import {
   CONTENT_LAYOUT_VALUES,
+  DENSITY_VALUES,
   NAVBAR_STYLE_VALUES,
   SIDEBAR_COLLAPSIBLE_VALUES,
   SIDEBAR_VARIANT_VALUES,
@@ -28,6 +29,7 @@ function readDomState(initial: PreferencesState) {
     themePreset: readPreferenceAttribute(root, "data-theme-preset", THEME_PRESET_VALUES, initial.themePreset),
     font: readPreferenceAttribute(root, "data-font", FONT_VALUES, initial.font),
     contentLayout: readPreferenceAttribute(root, "data-content-layout", CONTENT_LAYOUT_VALUES, initial.contentLayout),
+    density: readPreferenceAttribute(root, "data-density", DENSITY_VALUES, initial.density),
     navbarStyle: readPreferenceAttribute(root, "data-navbar-style", NAVBAR_STYLE_VALUES, initial.navbarStyle),
     sidebarVariant: readPreferenceAttribute(
       root,

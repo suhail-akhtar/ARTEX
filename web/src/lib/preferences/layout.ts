@@ -25,6 +25,15 @@ export const CONTENT_LAYOUT_OPTIONS = [
 export const CONTENT_LAYOUT_VALUES = CONTENT_LAYOUT_OPTIONS.map((v) => v.value);
 export type ContentLayout = (typeof CONTENT_LAYOUT_VALUES)[number];
 
+// Density: compact (the default) scales the whole console to 15px rem, so text
+// and spacing tighten together; comfortable keeps the 16px browser default.
+export const DENSITY_OPTIONS = [
+  { label: t("Compact"), value: "compact" },
+  { label: t("Comfortable"), value: "comfortable" },
+] as const;
+export const DENSITY_VALUES = DENSITY_OPTIONS.map((v) => v.value);
+export type Density = (typeof DENSITY_VALUES)[number];
+
 // Navbar Style
 export const NAVBAR_STYLE_OPTIONS = [
   { label: t("Sticky"), value: "sticky" },

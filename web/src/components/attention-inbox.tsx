@@ -26,6 +26,7 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { ApiError } from "@/lib/api-fetch";
 import { openAssistant } from "@/lib/assistant-events";
+import { formatShortDateTime } from "@/lib/format";
 import { pendingScopeApprovals, type ScopeApproval } from "@/lib/scope-approval";
 import { type Tone, toneText } from "@/lib/status";
 import type { AttentionApproval, OperatorQuestion, ScopeRequestCount } from "@/lib/types";
@@ -300,7 +301,25 @@ function QuestionItem({
 }) {
   const [answer, setAnswer] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const [confirmStop, setConfirmStop] = React.useState(false);
   const requestID = React.useRef(newRequestID());
+
+  // A question stays open until it is answered or its worker stops; stopping
+  // ends the intent (soft delete, as Cancel intent does in the session view).
+  async function stopWorker() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api.controlIntent(String(item.task_id), String(item.intent_id), "cancel", t("Stopped from Needs you"));
+      toast.success(t("Worker stopped. The question is closed."));
+      await onDone();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+      setConfirmStop(false);
+    }
+  }
 
   async function send() {
     const message = answer.trim();
@@ -326,12 +345,13 @@ function QuestionItem({
           {item.task_name || t("Engagement #{id}", { id: String(item.task_id) })} ·{" "}
           {t("worker #{id}", { id: item.intent_id })}
         </span>
+        <span title={item.asked_at}>· {formatShortDateTime(item.asked_at, { seconds: false })}</span>
         <Link
-          href={`/function/tasks/detail?id=${item.task_id}`}
+          href={`/function/tasks/detail?id=${item.task_id}&tab=sessions&worker=${item.intent_id}`}
           onClick={onNavigate}
           className="ml-auto text-primary hover:underline"
         >
-          {t("Open")} →
+          {t("Open worker")} →
         </Link>
       </div>
       <p className="mt-1 whitespace-pre-wrap text-foreground text-sm">{item.question}</p>
@@ -352,6 +372,23 @@ function QuestionItem({
         <Button size="icon-sm" onClick={() => void send()} disabled={busy || !answer.trim()} aria-label={t("Send")}>
           {busy ? <Loader2Icon className="animate-spin" /> : <SendIcon />}
         </Button>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-2 text-muted-foreground">
+        {confirmStop ? (
+          <>
+            <span>{t("Stop this worker? Its intent ends without an answer.")}</span>
+            <Button size="xs" variant="ghost" onClick={() => setConfirmStop(false)} disabled={busy}>
+              {t("Cancel")}
+            </Button>
+            <Button size="xs" variant="destructive" onClick={() => void stopWorker()} disabled={busy}>
+              {t("Stop worker")}
+            </Button>
+          </>
+        ) : (
+          <Button size="xs" variant="ghost" onClick={() => setConfirmStop(true)} disabled={busy}>
+            {t("Stop worker instead")}
+          </Button>
+        )}
       </div>
     </div>
   );

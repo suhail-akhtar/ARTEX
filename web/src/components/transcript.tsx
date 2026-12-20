@@ -14,6 +14,7 @@ import {
   MessageSquare,
   PaperclipIcon,
   ShieldAlertIcon,
+  SparklesIcon,
   Terminal,
   UserIcon,
   Wrench,
@@ -27,6 +28,8 @@ import {
   interceptCardReducer,
 } from "@/components/_state/intercept-card.reducer";
 import { ApprovalDetail } from "@/components/approval-records";
+import { toolLabel } from "@/components/assistant-tool-labels";
+import { CopyButton } from "@/components/copy-button";
 import { Markdown } from "@/components/markdown";
 import { ProposalCard } from "@/components/proposal-card";
 import { Badge } from "@/components/ui/badge";
@@ -88,7 +91,9 @@ type Group =
   | { type: "round"; key: number; label: string }
   | { type: "tool"; key: number; worker: string; use?: Activity; result?: Activity }
   | { type: "msg"; key: number; worker: string; steps: Activity[] }
-  | { type: "intercept"; key: number; step: Activity };
+  | { type: "intercept"; key: number; step: Activity }
+  // chat only: the thinking and tool steps between a message and its answer
+  | { type: "work"; key: number; items: Extract<Group, { type: "tool" | "msg" }>[] };
 
 function groupSteps(steps: Activity[], chat: boolean): Group[] {
   const out: Group[] = [];
@@ -132,6 +137,28 @@ function groupSteps(steps: Activity[], chat: boolean): Group[] {
     const last = out[out.length - 1];
     if (last && last.type === "msg" && last.worker === s.worker) last.steps.push(s);
     else out.push({ type: "msg", key: s.seq, worker: s.worker, steps: [s] });
+  }
+  return chat ? foldWork(out) : out;
+}
+
+// foldWork gathers, in a chat, each run of thinking and tool steps into one
+// "work" group, so the conversation reads as question → answer with the steps
+// one click away. Cards (links, proposals) and approval requests stay visible.
+function foldWork(groups: Group[]): Group[] {
+  const out: Group[] = [];
+  let work: Extract<Group, { type: "work" }> | null = null;
+  for (const g of groups) {
+    const foldable = g.type === "msg" || (g.type === "tool" && !assistantCardOf(g));
+    if (foldable) {
+      if (!work) {
+        work = { type: "work", key: g.key, items: [] };
+        out.push(work);
+      }
+      work.items.push(g);
+      continue;
+    }
+    work = null;
+    out.push(g);
   }
   return out;
 }
@@ -384,11 +411,14 @@ function ToolBlock({
   getDetail,
   showWorker,
   focused = false,
+  friendly = false,
 }: {
   group: Extract<Group, { type: "tool" }>;
   getDetail: (seq: number) => Promise<string>;
   showWorker?: boolean;
   focused?: boolean;
+  // chat: lead with the plain-language label, the tool id after it
+  friendly?: boolean;
 }) {
   const [open, setOpen] = React.useState(focused);
   const targetRef = React.useRef<HTMLElement>(null);
@@ -497,8 +527,20 @@ function ToolBlock({
         </span>
         <ToolIcon className={"mt-0.5 size-3.5 shrink-0 " + (running ? "text-info" : statusTone)} />
         {showWorker && <span className={chip(group.worker)}>{group.worker}</span>}
-        <span className="shrink-0 font-medium text-info">{rawToolName || t("Tool")}</span>
-        {cmd && <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{cmd}</span>}
+        {friendly ? (
+          <>
+            <span className="shrink-0 font-medium text-foreground">{toolLabel(rawToolName)}</span>
+            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{rawToolName}</span>
+            {cmd && cmd !== "{}" && (
+              <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{cmd}</span>
+            )}
+          </>
+        ) : (
+          <>
+            <span className="shrink-0 font-medium text-info">{rawToolName || t("Tool")}</span>
+            {cmd && <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{cmd}</span>}
+          </>
+        )}
         <span className={"ml-auto shrink-0 font-medium " + statusTone}>{statusText}</span>
       </button>
       {open && detail?.bashExit127 && (
@@ -687,7 +729,15 @@ function UserRow({
 // AnswerBlock renders the agent's FINAL answer (kind="result") in full — never
 // collapsed. The summary is a truncated first line, so the full text is pulled
 // from the detail and shown inline.
-function AnswerBlock({ step, getDetail }: { step: Activity; getDetail: (seq: number) => Promise<string> }) {
+function AnswerBlock({
+  step,
+  getDetail,
+  chat,
+}: {
+  step: Activity;
+  getDetail: (seq: number) => Promise<string>;
+  chat?: boolean;
+}) {
   const [ref, inView] = useInView();
   const [full, setFull] = React.useState<string | null>(null);
   React.useEffect(() => {
@@ -704,6 +754,35 @@ function AnswerBlock({ step, getDetail }: { step: Activity; getDetail: (seq: num
       live = false;
     };
   }, [inView, step.seq, getDetail, step.summary]);
+  if (chat) {
+    const text = full ?? step.summary;
+    return (
+      <div ref={ref} className="group/answer mt-1 mb-3 flex min-w-0 gap-2.5">
+        <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-brand-subtle">
+          <SparklesIcon className="size-3.5 text-brand-strong" />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className={"min-w-0 break-words " + (step.is_error ? "text-danger text-sm" : "")}>
+            {step.is_error ? (
+              <span className="whitespace-pre-wrap">{text}</span>
+            ) : (
+              <Markdown text={text} variant="chat" />
+            )}
+          </div>
+          <div className="flex items-center gap-1">
+            <ActivityTime ts={step.ts} />
+            <CopyButton
+              text={text}
+              variant="ghost"
+              size="xs"
+              label={t("Copy answer")}
+              className="h-5 px-1.5 text-[10px] text-muted-foreground opacity-0 transition-opacity focus-visible:opacity-100 group-hover/answer:opacity-100 max-md:opacity-100"
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div ref={ref} className="mb-2 mt-1 flex min-w-0 flex-col gap-1">
       <div
@@ -771,6 +850,79 @@ function AssistantCard({
   return <ProposalCard id={ref.id} />;
 }
 
+// WorkBlock is one folded run of thinking and tool steps in a chat: a quiet
+// summary line ("Checked what needs you · thought"), open to see each step
+// with its input and output. While the turn is live it says what runs now.
+function WorkBlock({
+  group,
+  getDetail,
+  showWorker,
+  running,
+  focusedSeq,
+}: {
+  group: Extract<Group, { type: "work" }>;
+  getDetail: (seq: number) => Promise<string>;
+  showWorker?: boolean;
+  running?: boolean;
+  focusedSeq?: number;
+}) {
+  const tools = group.items.filter((g): g is Extract<Group, { type: "tool" }> => g.type === "tool");
+  const hasFocus = focusedSeq != null && tools.some((g) => g.use?.seq === focusedSeq);
+  const [open, setOpen] = React.useState(hasFocus);
+  React.useEffect(() => {
+    if (hasFocus) setOpen(true);
+  }, [hasFocus]);
+  const thought = group.items.some((g) => g.type === "msg" && g.steps.some((s) => s.kind === "thinking"));
+  const failed = tools.filter((g) => g.result?.is_error).length;
+  const labels = [...new Set(tools.map((g) => toolLabel(g.use?.tool || g.result?.tool || "")))];
+  const current = running ? tools.findLast((g) => !g.result) : undefined;
+  let summary: string;
+  if (current) summary = t("{label}…", { label: toolLabel(current.use?.tool || "") });
+  else if (labels.length === 0) summary = running ? t("Thinking…") : t("Thought it through");
+  else if (labels.length <= 2) summary = labels.join(" · ");
+  else summary = t("{first} and {count} more steps", { first: labels[0], count: labels.length - 1 });
+  return (
+    <div className="my-1 min-w-0 text-xs">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="inline-flex max-w-full items-center gap-1.5 rounded-full border bg-card px-2.5 py-1 text-left text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      >
+        {running ? (
+          <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-info" />
+        ) : failed > 0 ? (
+          <XIcon className="size-3 shrink-0 text-danger" />
+        ) : (
+          <CheckIcon className="size-3 shrink-0 text-success" />
+        )}
+        <span className="min-w-0 truncate font-medium">{summary}</span>
+        {thought && labels.length > 0 && <span className="shrink-0">· {t("thought")}</span>}
+        {failed > 0 && <span className="shrink-0 text-danger">· {t("{count} failed", { count: failed })}</span>}
+        {open ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
+      </button>
+      {open && (
+        <div className="mt-1 ml-2 flex flex-col border-l pl-3">
+          {group.items.map((g) =>
+            g.type === "tool" ? (
+              <ToolBlock
+                key={"t" + g.key}
+                group={g}
+                getDetail={getDetail}
+                showWorker={showWorker}
+                focused={focusedSeq != null && g.use?.seq === focusedSeq}
+                friendly
+              />
+            ) : (
+              <MessageBlock key={"m" + g.key} group={g} getDetail={getDetail} showWorker={showWorker} />
+            ),
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ExecView renders an agent execution replay (planner / worker / main agent) in
 // the compact, grouped, expand-to-detail format — thinking, tool calls/results,
 // and (for the main agent) the human turns. Worker lane chips show only when the
@@ -781,23 +933,29 @@ function ExecView({
   chat,
   fetchDetail,
   focusedSeq,
+  live,
 }: {
   activity: Activity[];
   taskId?: string;
   chat?: boolean;
   fetchDetail?: (seq: number) => Promise<string>;
   focusedSeq?: number;
+  live?: boolean;
 }) {
-  const showWorker = new Set(activity.map((a) => a.worker)).size > 1;
+  // Chips only when several agents share the view; the human side of a chat
+  // ("user" turns) does not count as an agent.
+  const showWorker = new Set(activity.filter((a) => a.kind !== "user").map((a) => a.worker)).size > 1;
   // default detail fetcher: the task-scoped activity endpoint. The chat page passes
   // its own (conversation-scoped) fetcher instead.
   const getDetail = React.useCallback(
     (seq: number) => (fetchDetail ? fetchDetail(seq) : api.activityDetail(seq, taskId).then((r) => r.detail ?? "")),
     [fetchDetail, taskId],
   );
+  const groups = groupSteps(activity, !!chat);
+  const lastKey = groups.length ? groups[groups.length - 1].key : -1;
   return (
     <div className="flex flex-col">
-      {groupSteps(activity, !!chat).map((g) =>
+      {groups.map((g) =>
         g.type === "round" ? (
           <div key={"r" + g.key} className="my-2 flex items-center gap-2 text-[10px] font-medium text-muted-foreground">
             <span className="h-px flex-1 bg-border" />
@@ -807,7 +965,16 @@ function ExecView({
         ) : g.type === "user" ? (
           <UserRow key={"u" + g.key} step={g.step} intent={g.intent} getDetail={getDetail} />
         ) : g.type === "answer" ? (
-          <AnswerBlock key={"a" + g.key} step={g.step} getDetail={getDetail} />
+          <AnswerBlock key={"a" + g.key} step={g.step} getDetail={getDetail} chat={chat} />
+        ) : g.type === "work" ? (
+          <WorkBlock
+            key={"w" + g.key}
+            group={g}
+            getDetail={getDetail}
+            showWorker={showWorker}
+            running={!!live && g.key === lastKey}
+            focusedSeq={focusedSeq}
+          />
         ) : g.type === "tool" && assistantCardOf(g) ? (
           <AssistantCard key={"ac" + g.key} group={g} getDetail={getDetail} />
         ) : g.type === "tool" ? (
@@ -867,7 +1034,14 @@ export function Transcript({
       className="flex flex-col gap-1"
       style={focusPadding ? { paddingBlock: focusPadding } : undefined}
     >
-      <ExecView activity={activity} taskId={taskId} chat={chat} fetchDetail={fetchDetail} focusedSeq={focusedSeq} />
+      <ExecView
+        activity={activity}
+        taskId={taskId}
+        chat={chat}
+        fetchDetail={fetchDetail}
+        focusedSeq={focusedSeq}
+        live={live}
+      />
       {live && (
         <div className="flex items-center gap-2 pl-2 pt-1 text-xs text-muted-foreground">
           <span className="flex gap-1">

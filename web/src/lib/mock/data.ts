@@ -3768,6 +3768,14 @@ export const conversations: Conversation[] = [
     created_at: T("2026-11-13T15:45:00Z"),
     updated_at: T("2026-11-14T00:25:00Z"),
   },
+  {
+    id: 4,
+    agent_key: "auto",
+    origin: "chat",
+    title: "What needs me today?",
+    created_at: T("2026-11-14T08:30:00Z"),
+    updated_at: T("2026-11-14T08:30:20Z"),
+  },
 ];
 
 export const conversationMessages: Record<number, Activity[]> = {
@@ -3994,6 +4002,64 @@ export const conversationMessages: Record<number, Activity[]> = {
       kind: "text",
       summary:
         "Full kill chain:\n1. .git leak → white-box source + hardcoded credentials\n2. shop Fastjson RCE → DMZ reverse shell\n3. sudo escalation → root foothold\n4. internal discovery → DC01/FS01/Jenkins\n5. unauthenticated Jenkins → exported domain credentials svc_deploy\n6. Kerberoasting → cracked svc_sql\n7. svc_deploy ∈ Domain Admins → psexec DC01 → secretsdump all domain hashes\n\nAll four goals met; 17 findings (7 High/4 Medium/2 Low + 8 internal-chain).",
+    },
+  ],
+  4: [
+    { seq: 1, worker: "user", ts: T("2026-11-14T08:30:00Z"), kind: "user", summary: "What needs me today?" },
+    {
+      seq: 2,
+      worker: "auto",
+      ts: T("2026-11-14T08:30:02Z"),
+      kind: "thinking",
+      summary:
+        "The operator asks what waits on them. Read the attention list first, then the findings that need triage.",
+    },
+    {
+      seq: 3,
+      worker: "auto",
+      ts: T("2026-11-14T08:30:03Z"),
+      kind: "tool_use",
+      tool: "list_attention",
+      tool_use_id: "a1",
+      summary: "list_attention {}",
+    },
+    {
+      seq: 4,
+      worker: "auto",
+      ts: T("2026-11-14T08:30:04Z"),
+      kind: "tool_result",
+      tool: "list_attention",
+      tool_use_id: "a1",
+      summary: '{"questions":1,"approvals":1}',
+      detail:
+        '{"questions":[{"task_id":42,"intent_id":118,"question":"Is admin.acme.com in scope?"}],"approvals":[{"id":7,"task_id":42,"request":"POST /api/v2/users/import"}]}',
+    },
+    {
+      seq: 5,
+      worker: "auto",
+      ts: T("2026-11-14T08:30:05Z"),
+      kind: "tool_use",
+      tool: "get_app_state",
+      tool_use_id: "a2",
+      summary: "get_app_state {}",
+    },
+    {
+      seq: 6,
+      worker: "auto",
+      ts: T("2026-11-14T08:30:06Z"),
+      kind: "tool_result",
+      tool: "get_app_state",
+      tool_use_id: "a2",
+      summary: '{"engagements":{"active":1},"findings":{"need_triage":2}}',
+    },
+    {
+      seq: 7,
+      worker: "auto",
+      ts: T("2026-11-14T08:30:20Z"),
+      kind: "text",
+      summary: "Two things need you, both on engagement #42.",
+      detail:
+        "Two things need you, both on **engagement #42**:\n\n1. **A worker question** (asked 08:12): it wants to know whether `admin.acme.com` is in scope before it tries the login form. Answer it from *Needs you*, or stop the worker.\n2. **An approval**: a POST to `/api/v2/users/import` is held for your decision.\n\n### Findings to triage\n\n| Finding | Severity | Status |\n|---|---|---|\n| finding #8 · IDOR on /orders | High | needs triage |\n| finding #9 · Verbose stack traces | Low | needs triage |\n\nNothing else is blocked. Engagement #37 finished overnight with 4 findings.",
     },
   ],
 };

@@ -55,10 +55,30 @@ function mergeBySeq(prev: Activity[], next: Activity[]): Activity[] {
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 }
 
+// pageTitle describes what the operator is looking at: the page heading and
+// the tabs open on it ("Findings › Needs triage", "Acme web › Exploration
+// graph › Asset coverage"). document.title is the same on every page.
+function pageTitle(): string {
+  const main = document.querySelector("main") ?? document.body;
+  const parts: string[] = [];
+  const h1 = main.querySelector("h1")?.textContent?.trim();
+  if (h1) parts.push(h1);
+  const tabs = main.querySelectorAll<HTMLElement>(
+    '[role="tab"][aria-selected="true"], [role="tab"][data-state="active"], nav [aria-current="page"]',
+  );
+  for (const el of tabs) {
+    if (el.closest("[data-sidebar]") || el.closest('[aria-label="Main"]')) continue;
+    const label = el.textContent?.replace(/\s+/g, " ").trim();
+    if (label && label.length <= 40 && !parts.includes(label)) parts.push(label);
+  }
+  const title = parts.join(" › ");
+  return title.length > 118 ? `${title.slice(0, 117)}…` : title || document.title;
+}
+
 function currentPage(selection: string): AssistantPageContext {
   const { pathname, search } = window.location;
   const q = new URLSearchParams(search);
-  const page: AssistantPageContext = { path: pathname + search, title: document.title };
+  const page: AssistantPageContext = { path: pathname + search, title: pageTitle() };
   const id = q.get("id") ?? "";
   if (pathname.startsWith("/function/tasks/detail") && /^\d+$/.test(id)) page.task_id = id;
   if (pathname.startsWith("/function/findings/detail") && /^\d+$/.test(id)) page.finding_id = Number(id);
@@ -75,6 +95,18 @@ function suggestionsFor(pathname: string): string[] {
   }
   if (pathname.startsWith("/function/findings")) {
     return [t("Which findings need triage first?"), t("Summarize today's findings")];
+  }
+  if (pathname.startsWith("/function/tasks")) {
+    return [t("What is running and how is it going?"), t("Which engagement needs me?"), t("Start a new engagement")];
+  }
+  if (pathname.startsWith("/system/health")) {
+    return [t("What should I fix before the next engagement?"), t("Explain the target gate and Turbo")];
+  }
+  if (pathname.startsWith("/system/intercept") || pathname.startsWith("/inbox")) {
+    return [t("What is waiting for my approval?"), t("Explain this request before I decide")];
+  }
+  if (pathname.startsWith("/function/assets") || pathname.startsWith("/function/traffic")) {
+    return [t("What did we discover so far?"), t("Which assets are not tested yet?")];
   }
   return [t("What needs me right now?"), t("What is running and how is it going?"), t("Summarize today's findings")];
 }

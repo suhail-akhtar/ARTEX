@@ -776,6 +776,9 @@ export function SessionsTab({
   // ID) resumes from the DB, so a dropped realtime link self-heals; seq-merge dedups.
   React.useEffect(() => {
     dispatch({ type: "taskChanged", mainId: MAIN_ID }); // a stale worker id from the previous task must not leak in
+    // ?worker=<intent id> (the Open worker link in Needs you) opens that worker's session.
+    const worker = new URLSearchParams(window.location.search).get("worker");
+    if (worker && /^[\w-]{1,64}$/.test(worker)) dispatch({ type: "sessionSelected", id: worker });
     snapshotRef.current = 0;
     llmToastSeqRef.current = new Set();
     reqTokenRef.current = {};

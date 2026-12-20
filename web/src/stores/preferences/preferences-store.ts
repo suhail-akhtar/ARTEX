@@ -1,7 +1,7 @@
 import { createStore } from "zustand/vanilla";
 
 import type { FontKey } from "@/lib/fonts/registry";
-import type { ContentLayout, NavbarStyle, SidebarCollapsible, SidebarVariant } from "@/lib/preferences/layout";
+import type { ContentLayout, Density, NavbarStyle, SidebarCollapsible, SidebarVariant } from "@/lib/preferences/layout";
 import { PREFERENCE_DEFAULTS } from "@/lib/preferences/preferences-config";
 import type { ResolvedThemeMode, ThemeMode, ThemePreset } from "@/lib/preferences/theme";
 
@@ -11,6 +11,7 @@ export type PreferencesState = {
   themePreset: ThemePreset;
   font: FontKey;
   contentLayout: ContentLayout;
+  density: Density;
   navbarStyle: NavbarStyle;
   sidebarVariant: SidebarVariant;
   sidebarCollapsible: SidebarCollapsible;
@@ -19,6 +20,7 @@ export type PreferencesState = {
   setThemePreset: (preset: ThemePreset) => void;
   setFont: (font: FontKey) => void;
   setContentLayout: (layout: ContentLayout) => void;
+  setDensity: (density: Density) => void;
   setNavbarStyle: (style: NavbarStyle) => void;
   setSidebarVariant: (variant: SidebarVariant) => void;
   setSidebarCollapsible: (mode: SidebarCollapsible) => void;
@@ -33,6 +35,7 @@ export const createPreferencesStore = (init?: Partial<PreferencesState>) =>
     themePreset: init?.themePreset ?? PREFERENCE_DEFAULTS.theme_preset,
     font: init?.font ?? PREFERENCE_DEFAULTS.font,
     contentLayout: init?.contentLayout ?? PREFERENCE_DEFAULTS.content_layout,
+    density: init?.density ?? PREFERENCE_DEFAULTS.density,
     navbarStyle: init?.navbarStyle ?? PREFERENCE_DEFAULTS.navbar_style,
     sidebarVariant: init?.sidebarVariant ?? PREFERENCE_DEFAULTS.sidebar_variant,
     sidebarCollapsible: init?.sidebarCollapsible ?? PREFERENCE_DEFAULTS.sidebar_collapsible,
@@ -41,6 +44,7 @@ export const createPreferencesStore = (init?: Partial<PreferencesState>) =>
     setThemePreset: (preset) => set({ themePreset: preset }),
     setFont: (font) => set({ font }),
     setContentLayout: (layout) => set({ contentLayout: layout }),
+    setDensity: (density) => set({ density }),
     setNavbarStyle: (style) => set({ navbarStyle: style }),
     setSidebarVariant: (variant) => set({ sidebarVariant: variant }),
     setSidebarCollapsible: (mode) => set({ sidebarCollapsible: mode }),

@@ -22,6 +22,7 @@ import type {
   FindingTraffic,
   FindingTrafficBinding,
   IntentAsset,
+  OperatorQuestion,
   ScopeRow,
   Task,
   TaskArchive,
@@ -232,6 +233,22 @@ function stopMockRetest(conversationID: number) {
   }
 }
 const mockIntents = structuredClone(D.intents);
+// One worker question waits in the demo, so "Needs you" can be tried: it
+// closes when the worker is answered or stopped, as on the server.
+// Demo ids are strings, the server's are numbers.
+const mockQuestions = [
+  {
+    task_id: "t-acme-web",
+    task_name: "Acme external web & admin",
+    intent_id: "i3",
+    question: "The admin console links to billing.acme.com. Is that host in scope, or should I stay on admin.acme.com?",
+    asked_at: new Date(Date.now() - 12 * 60_000).toISOString(),
+  },
+] as unknown as OperatorQuestion[];
+function closeMockQuestion(intentId: string) {
+  const index = mockQuestions.findIndex((q) => String(q.intent_id) === intentId);
+  if (index >= 0) mockQuestions.splice(index, 1);
+}
 const mockCompanies = structuredClone(D.companies);
 const mockAssets = structuredClone(D.assets);
 const mockActivity = structuredClone(D.activity);
@@ -530,7 +547,13 @@ function mockAssistantState() {
   return {
     generated_at: new Date().toISOString(),
     engagements: { active, finished: finished.slice(0, 5), counts },
-    attention: { approvals: 0, scope: 0, questions: 0, proposals: 0, total: 0 },
+    attention: {
+      approvals: 0,
+      scope: 0,
+      questions: mockQuestions.length,
+      proposals: 0,
+      total: mockQuestions.length,
+    },
     waiting: null,
     findings: {
       since: new Date().toISOString(),
@@ -1589,6 +1612,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
         };
       }
       // Soft delete (default): set deleted + record the delete reason, keep the node.
+      closeMockQuestion(id);
       intent.state = "deleted";
       intent.delete_reason = String(b.reason ?? "");
       return { id: numId, state: "deleted" };
@@ -1602,6 +1626,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     const id = seg[3];
     const result = sendMockWorkerMessage(id, String(b.message ?? ""), String(b.request_id ?? ""));
     if (!result.ok) throw new Error(result.error ?? "Worker state has changed");
+    closeMockQuestion(id);
     return {
       id: Number(id.replace(/\D/g, "")) || 0,
       state: result.state ?? "running",
@@ -2705,14 +2730,20 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     if (m === "POST") throw new Error("demo mode does not support side questions");
   }
 
-  // ── Assistant and "Needs you": nothing waits in the demo ──
+  // ── Assistant and "Needs you": one worker question waits in the demo ──
   if (path === "/attention" && m === "GET")
     return {
       approvals: [],
       scope: [],
-      questions: [],
+      questions: structuredClone(mockQuestions),
       proposals: [],
-      counts: { approvals: 0, scope: 0, questions: 0, proposals: 0, total: 0 },
+      counts: {
+        approvals: 0,
+        scope: 0,
+        questions: mockQuestions.length,
+        proposals: 0,
+        total: mockQuestions.length,
+      },
       generated_at: new Date().toISOString(),
     };
   if (path === "/assistant/state" && m === "GET") return mockAssistantState();

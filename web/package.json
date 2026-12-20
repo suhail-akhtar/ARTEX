@@ -33,6 +33,7 @@
     "test:task-egress-view": "node --import ./scripts/register-alias.mjs --test src/lib/task-egress-view.test.mjs",
     "test:activity-merge": "node --test src/lib/activity-merge.test.mjs",
     "test:chat-mentions": "node --test src/lib/chat-mentions.test.mjs",
+    "test:chat-links": "node --test src/lib/chat-links.test.mjs",
     "test:assistant": "node --test src/lib/live-match.test.mjs src/lib/notice-prefs.test.mjs",
     "test:theme": "node --test src/styles/theme/contrast.test.mjs",
     "test:status": "node --test src/lib/status.test.mjs",

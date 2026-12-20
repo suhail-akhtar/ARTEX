@@ -34,6 +34,15 @@ export async function resolve(specifier, context, nextResolve) {
       throw error;
     }
   }
+  // next/link and friends are CommonJS files without an exports map; the
+  // bundler adds ".js", Node's ESM resolver does not.
+  if (/^next\/[\w/-]+$/.test(specifier)) {
+    try {
+      return await nextResolve(specifier, context);
+    } catch {
+      return nextResolve(`${specifier}.js`, context);
+    }
+  }
   return nextResolve(specifier, context);
 }
 

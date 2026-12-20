@@ -17,6 +17,10 @@ export function applyContentLayout(value: "centered" | "full-width") {
   root.setAttribute("data-content-layout", value);
 }
 
+export function applyDensity(value: "compact" | "comfortable") {
+  document.documentElement.setAttribute("data-density", value);
+}
+
 export function applyNavbarStyle(value: "sticky" | "scroll") {
   const root = document.documentElement;
   root.setAttribute("data-navbar-style", value);

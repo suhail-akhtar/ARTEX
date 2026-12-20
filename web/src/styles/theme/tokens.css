@@ -128,3 +128,10 @@
 .dark:root[data-theme-preset]:not([data-theme-preset="default"]) {
   --destructive-foreground: oklch(0.145 0 0);
 }
+
+/* Density. Every size in the console is in rem, so the root size scales text
+   and spacing together: compact (the default, as in the redesign) is 15px,
+   comfortable the browser's 16px. Set in Preferences → Density. */
+:root[data-density="compact"] {
+  font-size: 93.75%;
+}

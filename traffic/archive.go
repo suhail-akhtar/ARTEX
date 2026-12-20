@@ -51,6 +51,29 @@ type ArchiveExchange struct {
 	RespBlob       string  `json:"resp_blob,omitempty"`
 	Rewritten      bool    `json:"rewritten,omitempty"`
 	RewriteRuleIDs []int64 `json:"rewrite_rule_ids,omitempty"`
+	// Added within version 2; an archive written before has none of them and
+	// restores them as the columns' defaults, as it did before.
+	TaskID     string                 `json:"task_id,omitempty"`
+	DurationMS int64                  `json:"duration_ms,omitempty"`
+	Incomplete bool                   `json:"incomplete,omitempty"`
+	WireError  string                 `json:"wire_error,omitempty"`
+	Messages   []ArchiveStreamMessage `json:"messages,omitempty"`
+}
+
+// ArchiveStreamMessage is one recorded WebSocket or SSE message of an archived
+// exchange. A spilled payload is carried as its blob hash, like a body.
+type ArchiveStreamMessage struct {
+	Seq         int64  `json:"seq"`
+	TS          int64  `json:"ts"`
+	Direction   string `json:"direction"`
+	Kind        int    `json:"kind"`
+	Event       string `json:"event,omitempty"`
+	EventID     string `json:"event_id,omitempty"`
+	Retry       int64  `json:"retry,omitempty"`
+	Size        int64  `json:"size"`
+	Payload     []byte `json:"payload,omitempty"`
+	PayloadBlob string `json:"payload_blob,omitempty"`
+	Truncated   bool   `json:"truncated,omitempty"`
 }
 
 // ExportHosts writes an exact-host snapshot to dir. It holds the traffic writer
@@ -76,6 +99,7 @@ func (t *Traffic) ExportHosts(hosts []string, dir string) (int64, error) {
 	// trace separately so multiple applied rules never duplicate large bodies.
 	// No applied rows give SQL NULL, while applied hooks alone give JSON [].
 	rows, err := t.db.Query(`SELECT e.id,e.ts,e.host,e.method,e.url_template,e.url,e.status,e.content_type,e.req_len,e.resp_len,e.path,
+  e.task_id,e.duration_ms,e.incomplete<>0,e.wire_error,
   b.id IS NOT NULL, COALESCE(b.req_head,''), b.req_body, COALESCE(b.req_blob,''),
   COALESCE(b.resp_head,''), b.resp_body, COALESCE(b.resp_blob,''),
   (SELECT json_group_array(DISTINCT r.rule_id ORDER BY r.rule_id) FILTER (WHERE r.rule_id IS NOT NULL)
@@ -95,6 +119,7 @@ WHERE e.host IN (`+strings.Join(placeholders, ",")+`)`, args...)
 		var ruleIDs sql.RawBytes
 		if err := rows.Scan(&item.ID, &item.TS, &item.Host, &item.Method, &item.URLTemplate,
 			&item.URL, &item.Status, &item.ContentType, &item.ReqLen, &item.RespLen, &legacyPath,
+			&item.TaskID, &item.DurationMS, &item.Incomplete, &item.WireError,
 			&hasBody, &item.ReqHead, &item.ReqBody, &item.ReqBlob,
 			&item.RespHead, &item.RespBody, &item.RespBlob, &ruleIDs); err != nil {
 			return 0, err
@@ -131,6 +156,12 @@ WHERE e.host IN (`+strings.Join(placeholders, ",")+`)`, args...)
 		return 0, err
 	}
 	_ = rows.Close()
+	// Stream messages are read after the exchanges, still with a single cursor.
+	// Archiving deletes them from the live store with their exchange, so they
+	// must travel in the archive.
+	if err := t.exportArchiveMessages(snapshot.Exchanges, placeholders, args, blobs); err != nil {
+		return 0, err
+	}
 	// Sort the materialized entries, keeping body bytes out of SQLite's sorter.
 	sort.Slice(snapshot.Exchanges, func(i, j int) bool {
 		a, b := &snapshot.Exchanges[i], &snapshot.Exchanges[j]
@@ -167,6 +198,41 @@ WHERE e.host IN (`+strings.Join(placeholders, ",")+`)`, args...)
 		return 0, err
 	}
 	return int64(len(snapshot.Exchanges)), nil
+}
+
+// exportArchiveMessages attaches the stream messages of the exchanges of the
+// hosts to their entries and adds spilled payloads to blobs.
+func (t *Traffic) exportArchiveMessages(items []ArchiveExchange, placeholders []string, args []any, blobs map[string]struct{}) error {
+	index := make(map[string]int, len(items))
+	for i := range items {
+		index[items[i].ID] = i
+	}
+	rows, err := t.db.Query(`SELECT m.exchange_id,m.seq,m.ts,m.direction,m.kind,m.event,m.event_id,m.retry,m.size,
+  m.payload,COALESCE(m.payload_blob,''),m.truncated<>0
+FROM stream_messages m JOIN exchanges e ON e.id=m.exchange_id
+WHERE e.host IN (`+strings.Join(placeholders, ",")+`)
+ORDER BY m.exchange_id, m.seq`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var m ArchiveStreamMessage
+		if err := rows.Scan(&id, &m.Seq, &m.TS, &m.Direction, &m.Kind, &m.Event, &m.EventID, &m.Retry, &m.Size,
+			&m.Payload, &m.PayloadBlob, &m.Truncated); err != nil {
+			return err
+		}
+		i, ok := index[id]
+		if !ok {
+			continue
+		}
+		if m.PayloadBlob != "" {
+			blobs[m.PayloadBlob] = struct{}{}
+		}
+		items[i].Messages = append(items[i].Messages, m)
+	}
+	return rows.Err()
 }
 
 // splitLegacyArchiveHTTP mirrors splitLegacyEvidence's line-based boundary.
@@ -254,9 +320,11 @@ func (t *Traffic) ImportArchive(dir string) (int64, error) {
 	defer tx.Rollback() //nolint:errcheck
 	var imported int64
 	for _, item := range snapshot.Exchanges {
-		res, err := tx.Exec(`INSERT OR IGNORE INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path)
-VALUES(?,?,?,?,?,?,?,?,?,?,'')`, item.ID, item.TS, item.Host, item.Method, item.URLTemplate,
-			item.URL, item.Status, item.ContentType, item.ReqLen, item.RespLen)
+		res, err := tx.Exec(`INSERT OR IGNORE INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path,
+  task_id,duration_ms,incomplete,wire_error)
+VALUES(?,?,?,?,?,?,?,?,?,?,'',?,?,?,?)`, item.ID, item.TS, item.Host, item.Method, item.URLTemplate,
+			item.URL, item.Status, item.ContentType, item.ReqLen, item.RespLen,
+			item.TaskID, item.DurationMS, item.Incomplete, item.WireError)
 		if err != nil {
 			return imported, err
 		}
@@ -281,6 +349,21 @@ VALUES(?,?,?,?,?,?,?)`, item.ID, item.ReqHead, reqB.inline, nullIfEmpty(reqB.has
 		for _, hash := range []string{reqB.hash, respB.hash} {
 			if hash != "" {
 				if _, err := tx.Exec(`INSERT OR IGNORE INTO blob_refs(hash,exchange_id) VALUES(?,?)`, hash, item.ID); err != nil {
+					return imported, err
+				}
+			}
+		}
+		for _, m := range item.Messages {
+			if m.PayloadBlob != "" && !blobHashRe.MatchString(m.PayloadBlob) {
+				return imported, fmt.Errorf("invalid archived stream message blob %q", m.PayloadBlob)
+			}
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO stream_messages(exchange_id,seq,ts,direction,kind,event,event_id,retry,size,payload,payload_blob,truncated)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, item.ID, m.Seq, m.TS, m.Direction, m.Kind, m.Event, m.EventID, m.Retry, m.Size,
+				m.Payload, nullIfEmpty(m.PayloadBlob), m.Truncated); err != nil {
+				return imported, err
+			}
+			if m.PayloadBlob != "" {
+				if _, err := tx.Exec(`INSERT OR IGNORE INTO blob_refs(hash,exchange_id) VALUES(?,?)`, m.PayloadBlob, item.ID); err != nil {
 					return imported, err
 				}
 			}

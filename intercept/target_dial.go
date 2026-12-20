@@ -202,7 +202,10 @@ func (i *Interceptor) dialTargetVia(ctx context.Context, scope TargetScope, tool
 	blocked := func(res TargetResult) error {
 		return &dialError{code: res.Code, target: t.String(), reason: res.Reason}
 	}
-	c := &targetCheck{i: i, ctx: ctx, scope: scope, tool: toolName, input: input, fresh: true, direct: true, preresolved: preresolved}
+	newCheck := func() *targetCheck {
+		return &targetCheck{i: i, ctx: ctx, scope: scope, tool: toolName, input: input, fresh: true, direct: true, preresolved: preresolved}
+	}
+	c := newCheck()
 	unpinned, res := c.run([]Target{t})
 	if res.Code != "" {
 		return nil, blocked(res)
@@ -211,14 +214,22 @@ func (i *Interceptor) dialTargetVia(ctx context.Context, scope TargetScope, tool
 		// Wait bound 0: the request is found or created, and the dial does not wait.
 		scope.WaitBound = 0
 		res = i.RequestTargets(ctx, scope, toolName, input, unpinned, nil)
-		if res.Code == "" {
+		if res.Code != "" {
+			if res.Code == TargetApprovalPending {
+				res.Reason = notCovered(unpinned[0], scope)
+			}
+			return nil, blocked(res)
+		}
+		if scope.Enabled == nil || !scope.Enabled() {
 			// The gate was switched off meanwhile (#804): dial as with the gate off.
 			return dial(ctx, network, open)
 		}
-		if res.Code == TargetApprovalPending {
-			res.Reason = notCovered(unpinned[0], scope)
+		// Accepted meanwhile (Turbo). Check again so the connection is opened
+		// to the addresses the new pin holds, not to a fresh lookup of the
+		// name at the connect, which a rebinding name could point anywhere.
+		if c, res = c.recheck(newCheck, t); res.Code != "" {
+			return nil, blocked(res)
 		}
-		return nil, blocked(res)
 	}
 	switch ct := c.checked[0]; ct.cover {
 	case coverDerived:
@@ -238,6 +249,23 @@ func (i *Interceptor) dialTargetVia(ctx context.Context, scope TargetScope, tool
 		}
 		return dialAddrs(ctx, network, []string{ip}, t.Port, dial)
 	}
+}
+
+// recheck runs the check for t once more after a request for it was accepted
+// without waiting (Turbo). The target must now be covered; one that is still
+// uncovered, for example a name that answered an address the pin does not
+// hold, fails closed instead of being dialled by name.
+func (c *targetCheck) recheck(newCheck func() *targetCheck, t Target) (*targetCheck, TargetResult) {
+	next := newCheck()
+	unpinned, res := next.run([]Target{t})
+	if res.Code != "" {
+		return next, res
+	}
+	if len(unpinned) > 0 {
+		return next, TargetResult{Code: TargetApprovalPending, Host: t.Host, Port: t.Port,
+			Reason: notCovered(unpinned[0], c.scope)}
+	}
+	return next, TargetResult{}
 }
 
 // comparedAddr returns the IP of at, an IP literal and a port, when the port is
@@ -476,7 +504,10 @@ func (i *Interceptor) resolveTargetUDP4(ctx context.Context, scope TargetScope, 
 	blocked := func(res TargetResult) error {
 		return &dialError{code: res.Code, target: t.String(), reason: res.Reason}
 	}
-	c := &targetCheck{i: i, ctx: ctx, scope: scope, tool: toolName, input: input, fresh: true, direct: true}
+	newCheck := func() *targetCheck {
+		return &targetCheck{i: i, ctx: ctx, scope: scope, tool: toolName, input: input, fresh: true, direct: true}
+	}
+	c := newCheck()
 	unpinned, res := c.run([]Target{t})
 	if res.Code != "" {
 		return nil, blocked(res)
@@ -484,14 +515,22 @@ func (i *Interceptor) resolveTargetUDP4(ctx context.Context, scope TargetScope, 
 	if len(unpinned) > 0 {
 		scope.WaitBound = 0
 		res = i.RequestTargets(ctx, scope, toolName, input, unpinned, nil)
-		if res.Code == "" {
+		if res.Code != "" {
+			if res.Code == TargetApprovalPending {
+				res.Reason = notCovered(unpinned[0], scope)
+			}
+			return nil, blocked(res)
+		}
+		if scope.Enabled == nil || !scope.Enabled() {
 			// The gate was switched off meanwhile (#804): resolve as with the gate off.
 			return i.ResolveUDP4(ctx, addr)
 		}
-		if res.Code == TargetApprovalPending {
-			res.Reason = notCovered(unpinned[0], scope)
+		// Accepted meanwhile (Turbo): take the destination from the new pin.
+		// Resolving again from the top would open another request for a name
+		// that answers a new address on every lookup, without end.
+		if c, res = c.recheck(newCheck, t); res.Code != "" {
+			return nil, blocked(res)
 		}
-		return nil, blocked(res)
 	}
 	switch ct := c.checked[0]; ct.cover {
 	case coverDerived:

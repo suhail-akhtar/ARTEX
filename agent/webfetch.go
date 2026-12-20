@@ -57,7 +57,10 @@ func withWebFetch(ctx context.Context, tools []actool.CoreTool, proxy, caCert st
 	if SandboxRequired() {
 		wrapped = &sandboxScopeWebFetchTool{CoreTool: wrapped, policyFn: policyFn}
 	}
-	return append(tools[:len(tools):len(tools)], wrapped)
+	// AugmentTools guards every tool it assembles against panics, but WebFetch
+	// is appended after it: guard it here, since it is the tool that parses
+	// hostile target content.
+	return append(tools[:len(tools):len(tools)], guardPanic(wrapped))
 }
 
 // egressGovernor resolves the governor of a WebFetch call, once per call so a

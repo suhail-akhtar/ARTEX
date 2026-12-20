@@ -198,14 +198,30 @@ func (w *workRoot) refuse(p string) actool.Result {
 	return actool.Errorf(fmt.Sprintf("Error: %s is outside the working directory %s. File tools only reach paths inside it (a symlink that leads out of it is refused too). To read a file elsewhere that your shell may access, use Bash.", p, w.dir))
 }
 
+// confinedMaxFileBytes is the largest file the file tools read. They run in the
+// server process, and the agent's shell can create a file of any size in the
+// working directory (truncate -s 50G big), so an uncapped read could take the
+// whole server down. Bigger files are refused with a pointer to Bash.
+const confinedMaxFileBytes = 32 << 20
+
+// fileTooLargeError is returned for a file over confinedMaxFileBytes.
+type fileTooLargeError struct{ size int64 }
+
+func (e fileTooLargeError) Error() string {
+	return fmt.Sprintf("the file is %d bytes, larger than the %d MiB the file tools read; use Bash (head, tail, grep, sed -n) for a file this size", e.size, confinedMaxFileBytes>>20)
+}
+
 // readFile reads a regular file inside the root. A file with more than one hard
 // link is refused: a link made in the working directory to a file outside it would
-// otherwise be read with the server's rights.
+// otherwise be read with the server's rights. A file over confinedMaxFileBytes
+// is refused, also when it grows between the size check and the read.
 func (w *workRoot) readFile(rel string) ([]byte, error) {
 	if fi, err := w.Stat(rel); err != nil {
 		return nil, err
 	} else if !fi.Mode().IsRegular() {
 		return nil, errNotRegular
+	} else if fi.Size() > confinedMaxFileBytes {
+		return nil, fileTooLargeError{size: fi.Size()}
 	}
 	f, err := w.Open(rel)
 	if err != nil {
@@ -215,7 +231,14 @@ func (w *workRoot) readFile(rel string) ([]byte, error) {
 	if err := checkOpened(f); err != nil {
 		return nil, err
 	}
-	return io.ReadAll(f)
+	data, err := io.ReadAll(io.LimitReader(f, confinedMaxFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > confinedMaxFileBytes {
+		return nil, fileTooLargeError{size: int64(len(data))}
+	}
+	return data, nil
 }
 
 // writeFile replaces the contents of rel, creating it when missing. The checks run

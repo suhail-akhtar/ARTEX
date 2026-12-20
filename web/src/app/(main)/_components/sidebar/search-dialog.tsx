@@ -54,13 +54,21 @@ const searchItems: SearchItem[] = sidebarItems.flatMap((group) =>
     return [
       {
         id: item.id,
-        group: group.label ?? t("Other"),
+        group: group.label ?? t("Pages"),
         label: item.title,
         url: item.url,
         icon: item.icon,
         disabled: item.disabled,
         newTab: item.newTab,
       },
+      // Pages grouped under this item keep their own search entry.
+      ...(item.related ?? []).map((r) => ({
+        id: r.id,
+        group: group.label ?? t("Pages"),
+        label: r.title,
+        url: r.url,
+        icon: item.icon,
+      })),
     ];
   }),
 );

@@ -32,6 +32,7 @@ import type { Activity } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useActiveCompany } from "@/stores/company/company-store";
 
+import { CommandCenter } from "./_components/command-center";
 import { dashboardPageReducer, initialDashboardPageState } from "./_state/dashboard-page.reducer";
 
 // ── chart constants ───────────────────────────────────────────────────────────
@@ -458,12 +459,18 @@ export default function DashboardPage() {
     <div className="flex flex-1 flex-col gap-4 pb-6">
       {/* ── Header ── */}
       <div>
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight">{t("Overview")}</h1>
-          <p className="text-xs text-muted-foreground">{t("System-wide status · live refresh")}</p>
-        </div>
+        <h1 className="font-semibold text-xl tracking-tight">{t("Command Center")}</h1>
+        <p className="text-muted-foreground text-sm">
+          {t("Your engagements, the findings that need a decision, and whether the system is ready — one place.")}
+        </p>
       </div>
+      <CommandCenter />
       <AskAssistantBar />
+
+      <div className="mt-2 flex items-baseline justify-between gap-2 border-t pt-4">
+        <h2 className="font-semibold text-base tracking-tight">{t("Statistics")}</h2>
+        <p className="text-muted-foreground text-xs">{t("System-wide status · live refresh")}</p>
+      </div>
 
       {/* ── Row 1: 5 stat cards ── */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -471,7 +478,7 @@ export default function DashboardPage() {
         <Card className="gap-1">
           <CardHeader className="pb-0">
             <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <TargetIcon className="size-3" /> {t("Active tasks")}
+              <TargetIcon className="size-3" /> {t("Active engagements")}
             </div>
             <div className="flex items-baseline gap-1.5">
               <span className="text-2xl font-semibold tabular-nums">{tasksByStatus.running ?? 0}</span>

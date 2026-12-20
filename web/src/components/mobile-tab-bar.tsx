@@ -36,27 +36,30 @@ export function MobileTabBar() {
         <SparklesIcon className="size-5" />
         {t("Assistant")}
       </button>
-      <Link href="/inbox" className={cn(item, active("/inbox") ? "text-foreground" : "text-muted-foreground")}>
+      <Link href="/inbox" className={cn(item, active("/inbox") ? "text-brand-strong" : "text-muted-foreground")}>
         <span className="relative">
           <InboxIcon className="size-5" />
           <AttentionCount count={waiting} className="absolute -top-1.5 -right-3" />
         </span>
         {t("Needs you")}
       </Link>
-      <Link href="/dashboard" className={cn(item, active("/dashboard") ? "text-foreground" : "text-muted-foreground")}>
+      <Link
+        href="/dashboard"
+        className={cn(item, active("/dashboard") ? "text-brand-strong" : "text-muted-foreground")}
+      >
         <LayoutDashboardIcon className="size-5" />
-        {t("Dashboard")}
+        {t("Home")}
       </Link>
       <Link
         href="/function/tasks"
-        className={cn(item, active("/function/tasks") ? "text-foreground" : "text-muted-foreground")}
+        className={cn(item, active("/function/tasks") ? "text-brand-strong" : "text-muted-foreground")}
       >
         <TargetIcon className="size-5" />
-        {t("Tasks")}
+        {t("Engagements")}
       </Link>
       <Link
         href="/function/findings"
-        className={cn(item, active("/function/findings") ? "text-foreground" : "text-muted-foreground")}
+        className={cn(item, active("/function/findings") ? "text-brand-strong" : "text-muted-foreground")}
       >
         <BugIcon className="size-5" />
         {t("Findings")}

@@ -15,6 +15,7 @@ import { api } from "@/lib/api";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { cn } from "@/lib/utils";
 
+import { SectionTabs } from "./section-tabs";
 import { SearchDialog } from "./sidebar/search-dialog";
 import { TargetGatePostureBanner } from "./target-gate-posture-banner";
 
@@ -130,6 +131,7 @@ export function MainContent({ children }: { children: ReactNode }) {
           !mobileTabBarHidden(pathname) && "max-md:pb-20",
         )}
       >
+        <SectionTabs pathname={pathname} />
         {children}
       </div>
     </>

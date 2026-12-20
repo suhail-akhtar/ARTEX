@@ -498,6 +498,52 @@ function mockAssetMatchesDSL(asset: Asset, dsl: string): boolean {
 
 // mockFilterFindings applies the findings page's common filters (severity/status/type/task/keyword); asset
 // subtree filtering goes through mockApplyAssetScope — the same division of labor as the backend FindingFilter.where().
+// mockAssistantState derives GET /api/assistant/state from the mock tasks and
+// findings, so the nav counts and the Command Center show something to check.
+function mockAssistantState() {
+  const terminal = new Set(["done", "failed", "timeout", "stopped"]);
+  const counts: Record<string, number> = {};
+  const brief = (task: (typeof mockTasks)[number]) => ({
+    id: task.id,
+    name: task.name || task.description,
+    status: task.status,
+    turbo: task.turbo === true,
+    target_gate: task.target_gate !== false,
+    run_seconds: 1200,
+    open_intents: terminal.has(task.status) ? 0 : 3,
+    running_intents: task.status === "running" ? 2 : 0,
+    findings: mockFindings.filter((f) => f.task_id === task.id).length,
+  });
+  const active = [];
+  const finished = [];
+  for (const task of mockTasks) {
+    counts[task.status] = (counts[task.status] ?? 0) + 1;
+    if (terminal.has(task.status)) finished.push(brief(task));
+    else active.push(brief(task));
+  }
+  const byStatus: Record<string, number> = {};
+  const bySeverity: Record<string, number> = {};
+  for (const f of mockFindings) {
+    byStatus[f.status] = (byStatus[f.status] ?? 0) + 1;
+    bySeverity[f.severity] = (bySeverity[f.severity] ?? 0) + 1;
+  }
+  return {
+    generated_at: new Date().toISOString(),
+    engagements: { active, finished: finished.slice(0, 5), counts },
+    attention: { approvals: 0, scope: 0, questions: 0, proposals: 0, total: 0 },
+    waiting: null,
+    findings: {
+      since: new Date().toISOString(),
+      new_by_severity: bySeverity,
+      newest: null,
+      by_status: byStatus,
+      need_triage: byStatus.pending ?? 0,
+    },
+    health: { llm_configured: true },
+    tokens_today: 0,
+  };
+}
+
 function mockFilterFindings(q: URLSearchParams): (typeof mockFindings)[number][] {
   let list = mockFindings.filter((finding) => mockFindingMatchesQuery(finding, q.get("q")));
   const severity = q.get("severity");
@@ -2669,16 +2715,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       counts: { approvals: 0, scope: 0, questions: 0, proposals: 0, total: 0 },
       generated_at: new Date().toISOString(),
     };
-  if (path === "/assistant/state" && m === "GET")
-    return {
-      generated_at: new Date().toISOString(),
-      engagements: { active: [], finished: [], counts: {} },
-      attention: { approvals: 0, scope: 0, questions: 0, proposals: 0, total: 0 },
-      waiting: null,
-      findings: { since: new Date().toISOString(), new_by_severity: {}, newest: null, by_status: null, need_triage: 0 },
-      health: { llm_configured: false },
-      tokens_today: 0,
-    };
+  if (path === "/assistant/state" && m === "GET") return mockAssistantState();
   if (path === "/assistant/proposals" && m === "GET") return { proposals: [] };
   if (path === "/assistant/actions" && m === "GET") return { actions: [] };
   if (path === "/assistant/notes" && m === "GET") return { notes: [] };

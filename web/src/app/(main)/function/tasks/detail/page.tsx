@@ -8,6 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
+  ArrowUpRightIcon,
   BrainIcon,
   CheckIcon,
   CircleAlertIcon,
@@ -51,6 +52,7 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
 import type { LLMProfile, Task } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 import { ScopeApprovalBanner } from "./_components/scope-approval-banner";
 import { initialTaskDetailState, taskDetailReducer } from "./_state/task-detail.reducer";
@@ -81,6 +83,23 @@ const TABS = [
   { value: "intercept", label: t("Interception approval") },
   { value: "report", label: t("Report") },
 ];
+
+// The tabs are shown in seven groups. Each tab keeps its value, so ?tab= links
+// (tab=findings, tab=broadcast, …) still open the same panel; a group opens its
+// last-used tab, or its first.
+const TAB_GROUPS: { id: string; label: string; tabs: string[] }[] = [
+  { id: "overview", label: t("Overview"), tabs: ["overview"] },
+  { id: "findings", label: t("Findings"), tabs: ["findings"] },
+  { id: "activity", label: t("Activity"), tabs: ["sessions", "broadcast"] },
+  { id: "graph", label: t("Exploration graph"), tabs: ["graph", "coverage", "assets"] },
+  { id: "report", label: t("Report & retests"), tabs: ["report", "retests"] },
+  { id: "settings", label: t("Scope & settings"), tabs: ["intercept", "credentials", "dreamer"] },
+];
+const TAB_LABEL = new Map(TABS.map((x) => [x.value, x.label]));
+
+function groupOfTab(tab: string) {
+  return TAB_GROUPS.find((g) => g.tabs.includes(tab)) ?? TAB_GROUPS[0];
+}
 
 function taskProfileIDs(task: Task): string[] {
   if (task.llm_profile_ids && task.llm_profile_ids.length > 0) {
@@ -252,9 +271,14 @@ function TaskDetailInner() {
   const { task, paused, loaded } = state.detail;
   const [tab, setTab] = useQueryState(
     "tab",
-    "sessions",
+    "overview",
     TABS.map((tab) => tab.value),
   );
+  const activeGroup = groupOfTab(tab);
+  // Remember the tab last opened in each group, so going back to a group
+  // returns to it.
+  const lastInGroup = React.useRef<Record<string, string>>({});
+  lastInGroup.current[activeGroup.id] = tab;
   const { pendingSummary, profiles } = state;
   const interceptPendingCount = pendingSummary.total;
   const archiving = state.requests.archive.pending;
@@ -544,22 +568,58 @@ function TaskDetailInner() {
             variant="line"
             className="w-max min-w-full justify-start border-b p-0 group-data-horizontal/tabs:h-auto"
           >
-            {TABS.map((tabItem) => (
-              <TabsTrigger
-                key={tabItem.value}
-                value={tabItem.value}
-                className="h-auto flex-none px-2.5 py-2 group-data-horizontal/tabs:after:-bottom-px"
+            {TAB_GROUPS.map((group) => {
+              const value = group.id === activeGroup.id ? tab : (lastInGroup.current[group.id] ?? group.tabs[0]);
+              return (
+                <TabsTrigger
+                  key={group.id}
+                  value={value}
+                  className="h-auto flex-none px-2.5 py-2 group-data-horizontal/tabs:after:-bottom-px"
+                >
+                  {group.label}
+                  {group.id === "settings" && interceptPendingCount > 0 && (
+                    <span className="ml-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-warning px-1 text-[10px] font-semibold leading-none text-warning-foreground">
+                      {interceptPendingCount > 99 ? "99+" : interceptPendingCount}
+                    </span>
+                  )}
+                </TabsTrigger>
+              );
+            })}
+            <Link
+              prefetch={false}
+              href="/function/traffic"
+              className="inline-flex flex-none items-center gap-1 px-2.5 py-2 font-medium text-muted-foreground text-sm hover:text-foreground"
+            >
+              {t("Traffic & evidence")} <ArrowUpRightIcon className="size-3.5" />
+            </Link>
+          </TabsList>
+        </div>
+        {activeGroup.tabs.length > 1 && (
+          <div role="tablist" aria-label={activeGroup.label} className="flex flex-wrap gap-1 pt-2">
+            {activeGroup.tabs.map((value) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={tab === value}
+                onClick={() => setTab(value)}
+                className={cn(
+                  "inline-flex items-center rounded-md px-2.5 py-1 font-medium text-xs transition-colors",
+                  tab === value
+                    ? "bg-brand-subtle text-brand-strong"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
               >
-                {tabItem.label}
-                {tabItem.value === "intercept" && interceptPendingCount > 0 && (
+                {TAB_LABEL.get(value)}
+                {value === "intercept" && interceptPendingCount > 0 && (
                   <span className="ml-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-warning px-1 text-[10px] font-semibold leading-none text-warning-foreground">
                     {interceptPendingCount > 99 ? "99+" : interceptPendingCount}
                   </span>
                 )}
-              </TabsTrigger>
+              </button>
             ))}
-          </TabsList>
-        </div>
+          </div>
+        )}
       </header>
 
       {/* Tab content */}

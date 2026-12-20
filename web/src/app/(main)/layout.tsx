@@ -8,6 +8,7 @@ import { AssistantDock } from "@/components/assistant-dock";
 import { MobileTabBar } from "@/components/mobile-tab-bar";
 import { ProactiveNotices } from "@/components/proactive-notices";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { AssistantStateLive } from "@/hooks/use-assistant-state";
 import { AttentionLive } from "@/hooks/use-attention";
 import { auth } from "@/lib/auth";
 import { getClientCookie } from "@/lib/cookie.client";
@@ -73,6 +74,7 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
       }
     >
       <AttentionLive />
+      <AssistantStateLive />
       <ProactiveNotices />
       <AppSidebar variant={variant} collapsible={collapsible} />
       <SidebarInset

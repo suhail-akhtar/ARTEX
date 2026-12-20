@@ -40,6 +40,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useAssistantState } from "@/hooks/use-assistant-state";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -90,7 +91,18 @@ function findingGroupKey(group: FindingGroup) {
   return group.task_id === null ? UNASSIGNED_TASK : String(group.task_id);
 }
 
+// Triage tabs over the status filter, in the order a finding moves through.
+const TRIAGE_TABS: ("all" | FindingStatus)[] = [
+  "pending",
+  "in_progress",
+  "confirmed",
+  "false_positive",
+  "fixed",
+  "all",
+];
+
 export default function FindingsPage() {
+  const { data: assistantState } = useAssistantState();
   // The sidebar's company switcher narrows everything below on the server: the
   // flat and grouped lists, the asset tree and the stat cards all send `company`.
   // Undefined means all companies.
@@ -810,6 +822,9 @@ export default function FindingsPage() {
     }
   }
 
+  // Per-status counts for the triage tabs come from the assistant state (all
+  // companies); with a company selected only the pending count is shown.
+  const byStatus = assistantState?.findings.by_status ?? null;
   const statCards = [
     { label: t("Total findings"), value: stats.total, icon: BugIcon },
     { label: t("Pending"), value: stats.pending, tone: "text-warning", icon: ClockIcon },
@@ -880,7 +895,9 @@ export default function FindingsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">{t("Findings")}</h1>
-          <p className="text-muted-foreground text-sm">{t("Cross-task vulnerability overview")}</p>
+          <p className="text-muted-foreground text-sm">
+            {t("Review the evidence, then confirm or dismiss each finding. Across every engagement.")}
+          </p>
         </div>
         <Tabs
           value={view}
@@ -911,6 +928,53 @@ export default function FindingsPage() {
                   </CardTitle>
                 </CardHeader>
               </Card>
+            );
+          })}
+        </div>
+
+        <div role="tablist" aria-label={t("Triage")} className="flex flex-wrap gap-1 border-b">
+          {TRIAGE_TABS.map((value) => {
+            const active = status === value;
+            const count =
+              value === "pending"
+                ? stats.pending
+                : value === "all"
+                  ? stats.total
+                  : company
+                    ? undefined
+                    : byStatus
+                      ? (byStatus[value] ?? 0)
+                      : undefined;
+            return (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => dispatch({ type: "filterChanged", patch: { status: value } })}
+                className={cn(
+                  "-mb-px inline-flex h-9 items-center gap-1.5 border-b-2 px-3 font-medium text-sm transition-colors",
+                  active
+                    ? "border-primary font-semibold text-brand-strong"
+                    : "border-transparent text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {value === "pending"
+                  ? t("Needs triage")
+                  : value === "all"
+                    ? t("All statuses")
+                    : statusMeta("finding", value).label}
+                {count !== undefined && (
+                  <span
+                    className={cn(
+                      "rounded-full px-1.5 py-px font-semibold text-[10.5px] tabular-nums",
+                      active ? "bg-brand-subtle text-brand-strong" : "bg-muted text-muted-foreground",
+                    )}
+                  >
+                    {count}
+                  </span>
+                )}
+              </button>
             );
           })}
         </div>
@@ -1069,6 +1133,22 @@ export default function FindingsPage() {
                 <span className="text-xs text-muted-foreground tabular-nums">
                   {t("{count} selected", { count: selectedIds.size })}
                 </span>
+                <Button
+                  size="sm"
+                  variant="success"
+                  disabled={bulkBusy}
+                  onClick={() => void applyBulkStatus("confirmed")}
+                >
+                  <CircleCheckIcon /> {t("Confirm")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={bulkBusy}
+                  onClick={() => void applyBulkStatus("false_positive")}
+                >
+                  {t("False positive")}
+                </Button>
                 <Select
                   value=""
                   onValueChange={(v) => {

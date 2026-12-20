@@ -313,7 +313,7 @@ export default function NotifyPage() {
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">{t("Notifications")}</h1>
+          <h1 className="text-xl font-semibold tracking-tight">{t("Notification channels")}</h1>
           <p className="text-muted-foreground text-sm">
             {t(
               "Push findings to DingTalk / Feishu / WeCom and other channels · each channel has its own delivery timing and filter rules",

@@ -601,7 +601,7 @@ export default function InterceptPage() {
       <div className="flex items-center gap-2.5">
         <ShieldAlertIcon className="h-5 w-5 shrink-0" />
         <div>
-          <h1 className="text-lg font-semibold leading-tight">{t("Command interception")}</h1>
+          <h1 className="text-lg font-semibold leading-tight">{t("Approval rules")}</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
             {t(
               "Tools are matched against interception rules before execution; unmatched commands can be judged by the model fallback",

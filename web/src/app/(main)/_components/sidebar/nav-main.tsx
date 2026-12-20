@@ -28,6 +28,7 @@ import {
   SidebarMenuSubItem,
   useSidebar,
 } from "@/components/ui/sidebar";
+import { useAssistantState } from "@/hooks/use-assistant-state";
 import { useAttention } from "@/hooks/use-attention";
 import { t } from "@/i18n";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
@@ -39,6 +40,7 @@ import type {
   NavMainLinkItem,
   NavMainParentItem,
 } from "@/navigation/sidebar/sidebar-items";
+import { navItemForPath } from "@/navigation/sidebar/sidebar-items";
 
 interface NavMainProps {
   readonly items: readonly NavGroup[];
@@ -133,7 +135,7 @@ export function NavMain({ items }: NavMainProps) {
       return item.subItems.some((sub) => path.startsWith(sub.url));
     }
 
-    return path === item.url;
+    return navItemForPath(path)?.id === item.id;
   };
 
   const isSubItemActive = (url: string) => {
@@ -213,6 +215,26 @@ function NavItem({ item, isItemActive, isSubItemActive, isSubmenuOpen }: NavItem
   );
 }
 
+// CountNavBadge shows a quiet count (running engagements, findings waiting for
+// triage) from the shared assistant state, like the mock's nav counts.
+function CountNavBadge({ which }: { which: "engagements" | "findings" }) {
+  const { data } = useAssistantState();
+  const count = !data
+    ? 0
+    : which === "engagements"
+      ? (data.engagements.counts.running ?? 0)
+      : (data.findings.need_triage ?? 0);
+  if (count === 0) return null;
+  return (
+    <SidebarMenuBadge
+      title={which === "engagements" ? t("Running engagements") : t("Findings waiting for triage")}
+      className="flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-brand-subtle px-1.5 text-[10.5px] font-semibold leading-none text-brand-strong"
+    >
+      {count > 99 ? "99+" : count}
+    </SidebarMenuBadge>
+  );
+}
+
 // AttentionNavBadge shows a live count from the shared "Needs you" snapshot:
 // open approvals on Approval Records, everything waiting on Needs you.
 function AttentionNavBadge({ which }: { which: "approvals" | "total" }) {
@@ -244,6 +266,10 @@ function NavLinkItem({ item, isActive, showIconFallback }: NavLinkItemProps) {
         <AttentionNavBadge which="approvals" />
       ) : item.id === "inbox" ? (
         <AttentionNavBadge which="total" />
+      ) : item.id === "tasks" ? (
+        <CountNavBadge which="engagements" />
+      ) : item.id === "findings" ? (
+        <CountNavBadge which="findings" />
       ) : (
         <NavItemBadge badge={item.badge} />
       )}

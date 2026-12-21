@@ -67,9 +67,9 @@ func TestRedTeamRoELifecycleDB(t *testing.T) {
 
 	// Invalid drafts are refused and leave no row.
 	bad := redTeamDraft(marker + "-invalid")
-	bad.AllowedRisks = []redteam.RiskClass{redteam.RiskR0, redteam.RiskR4}
+	bad.AllowedRisks = []redteam.RiskClass{redteam.RiskR0, "R9"}
 	if _, err := d.CreateRedRoE(bad, "alice"); err == nil {
-		t.Fatal("R4 draft accepted")
+		t.Fatal("unknown risk draft accepted")
 	}
 	bad = redTeamDraft(marker + "-invalid2")
 	bad.Targets = []redteam.Target{{Kind: redteam.TargetCIDR, Value: "0.0.0.0/0"}}
@@ -489,11 +489,11 @@ func TestRedTeamCancelAndRevokeApprovalDB(t *testing.T) {
 		t.Fatalf("approval after revoke: revoked=%v reason=%q", revokedAt.Valid, revokedReason)
 	}
 
-	// A directly allowed R0 action can also be cancelled.
-	a4 := propose(redteam.RiskR0, "198.51.100.10")
+	// A directly allowed R1 action (T1078's catalog class) can also be cancelled.
+	a4 := propose(redteam.RiskR1, "198.51.100.10")
 	canceled4, err := d.CancelRedAction(roe.ID, a4.ID, "alice", "no longer needed", now)
 	if err != nil || canceled4.State != redteam.StateDenied || canceled4.Decision.Code != redteam.CodeActionCancelled {
-		t.Fatalf("cancel R0 = %+v %v", canceled4, err)
+		t.Fatalf("cancel R1 = %+v %v", canceled4, err)
 	}
 
 	audit, err := d.ListRedAudit(roe.ID, 200)

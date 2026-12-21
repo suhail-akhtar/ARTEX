@@ -3,9 +3,11 @@ package redteam
 import (
 	"fmt"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -40,7 +42,8 @@ const (
 	RiskR2 RiskClass = "R2"
 	// RiskR3 is lateral movement, persistence or collection.
 	RiskR3 RiskClass = "R3"
-	// RiskR4 is impact/exfiltration. It is never allowed by this module.
+	// RiskR4 is impact/exfiltration. It needs an operator approval and a
+	// cleanup plan, like R3.
 	RiskR4 RiskClass = "R4"
 )
 
@@ -56,7 +59,7 @@ func (r RiskClass) RiskLabel() string {
 	case RiskR3:
 		return "lateral movement / persistence / collection"
 	case RiskR4:
-		return "impact / exfiltration (not implemented)"
+		return "impact / exfiltration"
 	default:
 		return "unknown"
 	}
@@ -70,13 +73,13 @@ func (r RiskClass) Valid() bool {
 // RequiresApproval reports whether the class always needs a matching operator
 // approval before it may run.
 func (r RiskClass) RequiresApproval() bool {
-	return r == RiskR2 || r == RiskR3
+	return r == RiskR2 || r == RiskR3 || r == RiskR4
 }
 
 // RequiresCleanup reports whether the class must declare a cleanup plan with
 // a future expiry before it can be proposed.
 func (r RiskClass) RequiresCleanup() bool {
-	return r == RiskR3
+	return r == RiskR3 || r == RiskR4
 }
 
 // Autonomy is how much of a campaign the planner may run on its own.
@@ -153,19 +156,18 @@ type RoE struct {
 
 // Limits and defaults of a RoE.
 const (
-	DefaultMaxHosts  = 64
-	MaxAllowedHosts  = 1000
-	DefaultMaxHops   = 4
-	MaxAllowedHops   = 16
-	MaxWindow        = 30 * 24 * time.Hour
-	MaxTargets       = 256
-	MaxExclusions    = 256
-	MaxNameLen       = 200
-	MaxAuthRefLen    = 1000
-	MaxTextLen       = 4000
-	MaxApprovalTTL   = 24 * time.Hour
-	DefaultApproval  = time.Hour
-	RiskR4RefusalMsg = "R4 (impact/exfiltration) is not implemented and cannot be allowed"
+	DefaultMaxHosts = 64
+	MaxAllowedHosts = 1000
+	DefaultMaxHops  = 4
+	MaxAllowedHops  = 16
+	MaxWindow       = 30 * 24 * time.Hour
+	MaxTargets      = 256
+	MaxExclusions   = 256
+	MaxNameLen      = 200
+	MaxAuthRefLen   = 1000
+	MaxTextLen      = 4000
+	MaxApprovalTTL  = 24 * time.Hour
+	DefaultApproval = time.Hour
 )
 
 var techniqueRE = regexp.MustCompile(`^T[0-9]{4}(\.[0-9]{3})?$`)
@@ -272,9 +274,6 @@ func NormalizeDraft(in RoE) (RoE, error) {
 		rr := RiskClass(strings.ToUpper(strings.TrimSpace(string(r))))
 		if !rr.Valid() {
 			return RoE{}, invalid("allowed_risks", "unknown risk class %q", string(r))
-		}
-		if rr == RiskR4 {
-			return RoE{}, invalid("allowed_risks", "%s", RiskR4RefusalMsg)
 		}
 		riskSet[rr] = true
 	}
@@ -402,6 +401,11 @@ func NormalizeActionRequest(in ActionRequest) (ActionRequest, error) {
 	if utf8.RuneCountInString(out.Description) > MaxTextLen {
 		return ActionRequest{}, invalid("description", "must be at most %d characters", MaxTextLen)
 	}
+	params, err := NormalizeParams(in.Params)
+	if err != nil {
+		return ActionRequest{}, err
+	}
+	out.Params = params
 	if in.Hop < 0 {
 		return ActionRequest{}, invalid("hop", "must not be negative")
 	}
@@ -648,4 +652,68 @@ func isUnsafePrefix(p netip.Prefix) bool {
 // ContainsRisk reports whether allowed contains risk.
 func ContainsRisk(allowed []RiskClass, risk RiskClass) bool {
 	return slices.Contains(allowed, risk)
+}
+
+// Limits of one action's technique parameters.
+const (
+	MaxParams       = 20
+	MaxParamKeyLen  = 40
+	MaxParamValLen  = 2000
+	DefaultURLLimit = 1000
+)
+
+var paramKeyRE = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// NormalizeParams validates and trims an action's technique parameters. Keys
+// are lower-case identifiers; values are free text with a length bound. An
+// empty map is returned as nil so JSON stays compact.
+func NormalizeParams(in map[string]string) (map[string]string, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	if len(in) > MaxParams {
+		return nil, invalid("params", "at most %d parameters are allowed", MaxParams)
+	}
+	out := make(map[string]string, len(in))
+	for rawKey, rawVal := range in {
+		key := strings.ToLower(strings.TrimSpace(rawKey))
+		if len(key) == 0 || len(key) > MaxParamKeyLen || !paramKeyRE.MatchString(key) {
+			return nil, invalid("params", "invalid parameter name %q (use lower-case letters, digits and underscores, starting with a letter)", rawKey)
+		}
+		if _, dup := out[key]; dup {
+			return nil, invalid("params", "duplicate parameter %q", key)
+		}
+		// PostgreSQL JSONB rejects \u0000, so a NUL character in a parameter value
+		// is dropped rather than breaking the insert.
+		val := strings.TrimSpace(strings.ReplaceAll(rawVal, "\x00", ""))
+		if utf8.RuneCountInString(val) > MaxParamValLen {
+			return nil, invalid("params", "parameter %q must be at most %d characters", key, MaxParamValLen)
+		}
+		out[key] = val
+	}
+	return out, nil
+}
+
+// URLHost extracts the canonical host of an http(s) url parameter. Only
+// absolute http and https URLs are accepted; the host is checked against the
+// RoE scope exactly like an action target.
+func URLHost(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return "", fmt.Errorf("must be an absolute http(s) URL")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", fmt.Errorf("must use http or https")
+	}
+	if u.Host == "" || u.User != nil {
+		return "", fmt.Errorf("must carry a host and no user info")
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return "", fmt.Errorf("port must be between 1 and 65535")
+		}
+	}
+	return canonicalHost(u.Hostname())
 }

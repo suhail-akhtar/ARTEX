@@ -1,10 +1,10 @@
 "use client";
 
 // Author: Suhail Akhtar
-// Enhancement: the Red team console (/system/red) for the opt-in ARTEX Red control
-// plane. It manages rules of engagement, policy decisions, approvals, the kill
-// switch and the audit log. It records authorizations only: it never executes an
-// action and never talks to a target.
+// Enhancement: the Red team console (/system/red) for the opt-in ARTEX Red module.
+// It manages rules of engagement, policy decisions, approvals, the kill switch, the
+// audit log, and execution of approved actions (technique scripts run on the panel
+// host against in-scope targets).
 
 import * as React from "react";
 
@@ -33,7 +33,7 @@ function PageHeader({ children }: { children?: React.ReactNode }) {
         <h1 className="font-semibold text-xl tracking-tight">{t("Red team")}</h1>
         <p className="max-w-3xl text-muted-foreground text-sm">
           {t(
-            "Control plane for authorized engagements: rules of engagement, policy decisions, approvals, a kill switch and an audit log.",
+            "Authorized engagements: rules of engagement, policy decisions, approvals, a kill switch, an audit log and execution of approved ATT&CK techniques.",
           )}
         </p>
       </div>
@@ -131,7 +131,9 @@ function RedConsole() {
       <Alert variant="info">
         <InfoIcon />
         <AlertDescription>
-          {t("This page records authorizations only. It does not execute actions or contact any target.")}
+          {t(
+            "Proposals and approvals only change records. Execute runs an approved action's ATT&CK technique against its in-scope target and records the output.",
+          )}
         </AlertDescription>
       </Alert>
       <div className="grid items-start gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">

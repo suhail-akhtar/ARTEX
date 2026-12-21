@@ -47,13 +47,14 @@ type Decision struct {
 
 // ActionRequest is one action a planner proposes.
 type ActionRequest struct {
-	Target           string     `json:"target"`
-	Risk             RiskClass  `json:"risk"`
-	Technique        string     `json:"technique"`
-	Description      string     `json:"description,omitempty"`
-	Hop              int        `json:"hop,omitempty"`
-	CleanupPlan      string     `json:"cleanup_plan,omitempty"`
-	CleanupExpiresAt *time.Time `json:"cleanup_expires_at,omitempty"`
+	Target           string            `json:"target"`
+	Risk             RiskClass         `json:"risk"`
+	Technique        string            `json:"technique"`
+	Description      string            `json:"description,omitempty"`
+	Params           map[string]string `json:"params,omitempty"`
+	Hop              int               `json:"hop,omitempty"`
+	CleanupPlan      string            `json:"cleanup_plan,omitempty"`
+	CleanupExpiresAt *time.Time        `json:"cleanup_expires_at,omitempty"`
 }
 
 // Approval is an operator's time-boxed approval for an R2/R3 action.
@@ -97,8 +98,8 @@ func (a *Approval) Matches(req ActionRequest, now time.Time) bool {
 // approval before calling Evaluate again with approval.
 //
 // Order of checks: RoE active, kill switch, time window, risk class allowed,
-// hop limit, target scope, technique id, cleanup declaration (R3), then
-// low-risk allow or matching approval.
+// hop limit, target scope (including any url parameter), technique id, cleanup
+// declaration (R3/R4), then low-risk allow or matching approval.
 func Evaluate(roe RoE, req ActionRequest, approval *Approval, now time.Time) Decision {
 	if roe.Status != StatusActive {
 		return Decision{Outcome: OutcomeDeny, Code: CodeRoeInactive, Reason: "rules of engagement are not active"}
@@ -119,9 +120,6 @@ func Evaluate(roe RoE, req ActionRequest, approval *Approval, now time.Time) Dec
 	if !req.Risk.Valid() {
 		return Decision{Outcome: OutcomeDeny, Code: CodeRiskNotAllowed, Reason: fmt.Sprintf("unknown risk class %q", string(req.Risk))}
 	}
-	if req.Risk == RiskR4 {
-		return Decision{Outcome: OutcomeDeny, Code: CodeRiskNotAllowed, Reason: RiskR4RefusalMsg}
-	}
 	if !ContainsRisk(roe.AllowedRisks, req.Risk) {
 		return Decision{Outcome: OutcomeDeny, Code: CodeRiskNotAllowed, Reason: fmt.Sprintf("risk class %s (%s) is not allowed by the rules of engagement", req.Risk, req.Risk.RiskLabel())}
 	}
@@ -130,6 +128,15 @@ func Evaluate(roe RoE, req ActionRequest, approval *Approval, now time.Time) Dec
 	}
 	if !roe.PermitsHost(req.Target) {
 		return Decision{Outcome: OutcomeDeny, Code: CodeTargetOutOfScope, Reason: fmt.Sprintf("target %q is outside the rules-of-engagement scope", req.Target)}
+	}
+	if u := strings.TrimSpace(req.Params["url"]); u != "" {
+		host, err := URLHost(u)
+		if err != nil {
+			return Decision{Outcome: OutcomeDeny, Code: CodeTargetOutOfScope, Reason: "url parameter: " + err.Error()}
+		}
+		if !roe.PermitsHost(host) {
+			return Decision{Outcome: OutcomeDeny, Code: CodeTargetOutOfScope, Reason: fmt.Sprintf("url host %q is outside the rules-of-engagement scope", host)}
+		}
 	}
 	if !ValidTechnique(req.Technique) {
 		return Decision{Outcome: OutcomeDeny, Code: CodeInvalidTechnique, Reason: "technique must be an ATT&CK technique id"}

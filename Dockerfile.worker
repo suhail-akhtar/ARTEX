@@ -59,11 +59,16 @@ ARG ANDROID_PLATFORM_TOOLS_SHA256=214548146cadb2ca3508143d8a1d4be4c59de5bb837253
 # so the worker Python client and REA MCP Node binding speak the same Frida protocol.
 ARG FRIDA_VERSION=17.23.2
 ARG FRIDA_TOOLS_VERSION=14.11.0
+# Author: Suhail Akhtar — Enhancement: network-assessment toolchain (SMB, LDAP,
+# SNMP, RDP/SSH auth, ARP/fping, packet and hashing helpers) in the worker image.
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       bash ca-certificates curl dnsutils git iputils-ping jq netcat-openbsd \
-      nmap openssh-client perl python3 procps tmux; \
+      nmap openssh-client perl python3 procps tmux \
+      arp-scan arping fping net-tools netdiscover iproute2 whois \
+      smbclient ldap-utils snmp hydra ssh-audit sshpass openssl \
+      python3-impacket python3-scapy python3-paramiko nfs-common rpcbind sqlite3 xxd; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd -g 10001 exec; \
     useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \

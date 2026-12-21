@@ -28,7 +28,9 @@ const redRoECols = `id, name, authorization_ref, lab, targets, exclusions, allow
 	created_at, updated_at`
 
 const redActionCols = `id, roe_id, target, risk_class, technique, description, hop, cleanup_plan,
-	cleanup_expires_at, state, decision_code, decision_reason, approval_id, created_at, updated_at`
+	cleanup_expires_at, state, decision_code, decision_reason, approval_id,
+	params, exit_code, output, evidence, started_at, finished_at, cleaned_at, cleanup_output,
+	created_at, updated_at`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -82,11 +84,14 @@ func scanRedRoE(row rowScanner, r *redteam.RoE) error {
 
 func scanRedAction(row rowScanner, a *redteam.Action) error {
 	var risk, state, code, reason string
-	var cleanupAt sql.NullTime
-	var approvalID sql.NullInt64
+	var cleanupAt, startedAt, finishedAt, cleanedAt sql.NullTime
+	var approvalID, exitCode sql.NullInt64
+	var paramsJSON, evidenceJSON []byte
 	err := row.Scan(
 		&a.ID, &a.RoEID, &a.Target, &risk, &a.Technique, &a.Description, &a.Hop,
-		&a.CleanupPlan, &cleanupAt, &state, &code, &reason, &approvalID, &a.CreatedAt, &a.UpdatedAt,
+		&a.CleanupPlan, &cleanupAt, &state, &code, &reason, &approvalID,
+		&paramsJSON, &exitCode, &a.Output, &evidenceJSON, &startedAt, &finishedAt, &cleanedAt, &a.CleanupOutput,
+		&a.CreatedAt, &a.UpdatedAt,
 	)
 	if err != nil {
 		return err
@@ -95,9 +100,28 @@ func scanRedAction(row rowScanner, a *redteam.Action) error {
 	a.State = redteam.ActionState(state)
 	a.Decision = redteam.Decision{Outcome: redteam.OutcomeFromState(a.State), Code: code, Reason: reason}
 	a.CleanupExpiresAt = nullableTime(cleanupAt)
+	a.StartedAt, a.FinishedAt, a.CleanedAt = nullableTime(startedAt), nullableTime(finishedAt), nullableTime(cleanedAt)
 	if approvalID.Valid {
 		id := approvalID.Int64
 		a.ApprovalID = &id
+	}
+	if exitCode.Valid {
+		v := int(exitCode.Int64)
+		a.ExitCode = &v
+	}
+	a.Params = nil
+	if len(paramsJSON) > 0 {
+		_ = json.Unmarshal(paramsJSON, &a.Params)
+		if len(a.Params) == 0 {
+			a.Params = nil
+		}
+	}
+	a.Evidence = nil
+	if len(evidenceJSON) > 0 {
+		_ = json.Unmarshal(evidenceJSON, &a.Evidence)
+		if len(a.Evidence) == 0 {
+			a.Evidence = nil
+		}
 	}
 	return nil
 }
@@ -332,12 +356,20 @@ WHERE id=$1 RETURNING `+redRoECols, id, engaged, reason, killAt, now), &updated)
 }
 
 // ProposeRedAction evaluates one proposed action against the RoE and stores
-// the result. It never executes anything: an allowed or approved action is
-// only a recorded authorization for a later, separately built execution layer.
+// the result. An allowed or approved action is an authorization that the
+// execution layer can run (ExecuteRedAction).
 func (d *DB) ProposeRedAction(roeID int64, req redteam.ActionRequest, actor string, now time.Time) (redteam.Action, error) {
 	norm, err := redteam.NormalizeActionRequest(req)
 	if err != nil {
 		return redteam.Action{}, err
+	}
+	if tech, ok := redteam.LookupTechnique(norm.Technique); ok {
+		if err := redteam.ValidateProvidedParams(tech, norm.Params); err != nil {
+			return redteam.Action{}, err
+		}
+		if err := redteam.ValidateTechniqueRisk(tech, norm.Risk); err != nil {
+			return redteam.Action{}, err
+		}
 	}
 	tx, err := d.Begin()
 	if err != nil {
@@ -388,20 +420,27 @@ func (d *DB) ProposeRedAction(roeID int64, req redteam.ActionRequest, actor stri
 	if norm.CleanupExpiresAt != nil {
 		cleanupAt = *norm.CleanupExpiresAt
 	}
+	paramsJSON, err := json.Marshal(norm.Params)
+	if err != nil {
+		return redteam.Action{}, err
+	}
+	if norm.Params == nil {
+		paramsJSON = []byte("{}")
+	}
 	var action redteam.Action
 	if err := scanRedAction(tx.QueryRow(`
 INSERT INTO red_actions(roe_id, target, risk_class, technique, description, hop, cleanup_plan, cleanup_expires_at,
-                        state, decision_code, decision_reason)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+                        params, state, decision_code, decision_reason)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
 RETURNING `+redActionCols,
 		roeID, norm.Target, string(norm.Risk), norm.Technique, norm.Description, norm.Hop, norm.CleanupPlan, cleanupAt,
-		string(state), decision.Code, decision.Reason,
+		paramsJSON, string(state), decision.Code, decision.Reason,
 	), &action); err != nil {
 		return redteam.Action{}, err
 	}
 	if err := insertRedAuditTx(tx, roeID, actor, "action.proposed", map[string]any{
 		"action_id": action.ID, "target": action.Target, "risk": action.Risk, "technique": action.Technique,
-		"state": action.State, "code": decision.Code,
+		"state": action.State, "code": decision.Code, "params": len(norm.Params),
 	}); err != nil {
 		return redteam.Action{}, err
 	}
@@ -463,7 +502,7 @@ func (d *DB) ApproveRedAction(roeID, actionID int64, operator, reason string, tt
 	}
 	req := redteam.ActionRequest{
 		Target: action.Target, Risk: action.Risk, Technique: action.Technique, Hop: action.Hop,
-		CleanupPlan: action.CleanupPlan, CleanupExpiresAt: action.CleanupExpiresAt,
+		Params: action.Params, CleanupPlan: action.CleanupPlan, CleanupExpiresAt: action.CleanupExpiresAt,
 	}
 	decision := redteam.Evaluate(roe, req, &approval, now)
 	if decision.Outcome != redteam.OutcomeAllow {
@@ -531,6 +570,9 @@ func (d *DB) CancelRedAction(roeID, actionID int64, actor, reason string, now ti
 	}
 	if action.State == redteam.StateDenied {
 		return redteam.Action{}, fmt.Errorf("%w: action is already denied", ErrRedConflict)
+	}
+	if action.State != redteam.StateAwaitingApproval && action.State != redteam.StateApproved {
+		return redteam.Action{}, fmt.Errorf("%w: action is %s, only awaiting_approval or approved actions can be cancelled", ErrRedConflict, action.State)
 	}
 	decisionReason := fmt.Sprintf("cancelled by %s: %s", actor, reason)
 	if action.ApprovalID != nil {
@@ -608,7 +650,9 @@ func (d *DB) RevokeRedApproval(roeID, approvalID int64, actor, reason string, no
 		return redteam.Action{}, err
 	}
 	updated := action
-	if action.State != redteam.StateDenied {
+	// Only an action that still relies on the approval becomes denied; an
+	// executed action (running/succeeded/failed) keeps its outcome.
+	if action.State == redteam.StateAwaitingApproval || action.State == redteam.StateApproved {
 		if err := scanRedAction(tx.QueryRow(`
 UPDATE red_actions SET state=$3, decision_code=$4, decision_reason=$5, updated_at=$6
 WHERE id=$1 AND roe_id=$2 RETURNING `+redActionCols,

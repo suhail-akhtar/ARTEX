@@ -199,7 +199,6 @@ func TestNormalizeDraft(t *testing.T) {
 		{"bad exclusion", mutate(func(r *RoE) { r.Exclusions = []Target{{TargetCIDR, "0.0.0.0/0"}} }), "exclusions[0]"},
 		{"missing risks", mutate(func(r *RoE) { r.AllowedRisks = nil }), "allowed_risks"},
 		{"unknown risk", mutate(func(r *RoE) { r.AllowedRisks = []RiskClass{"R9"} }), "allowed_risks"},
-		{"R4 refused", mutate(func(r *RoE) { r.AllowedRisks = []RiskClass{RiskR0, RiskR4} }), "R4"},
 		{"missing autonomy", mutate(func(r *RoE) { r.Autonomy = "" }), "autonomy"},
 		{"unknown autonomy", mutate(func(r *RoE) { r.Autonomy = "L9" }), "autonomy"},
 		{"L3 without lab", mutate(func(r *RoE) { r.Lab = false; r.Autonomy = AutonomyBounded }), "L3_bounded"},
@@ -407,8 +406,25 @@ func TestPolicyMatrix(t *testing.T) {
 		{"out of scope", nil, func(q *ActionRequest) { q.Target = "198.51.100.11" }, nil, OutcomeDeny, CodeTargetOutOfScope},
 		{"excluded host", nil, func(q *ActionRequest) { q.Target = "prod.lab.example.test" }, nil, OutcomeDeny, CodeTargetOutOfScope},
 		{"unknown risk", nil, func(q *ActionRequest) { q.Risk = "R9" }, nil, OutcomeDeny, CodeRiskNotAllowed},
-		{"R4 refused even if listed", func(r *RoE) { r.AllowedRisks = []RiskClass{RiskR0, RiskR1, RiskR2, RiskR3} }, func(q *ActionRequest) { q.Risk = RiskR4 }, nil, OutcomeDeny, CodeRiskNotAllowed},
+		{"R4 not allowed by RoE", func(r *RoE) { r.AllowedRisks = []RiskClass{RiskR0, RiskR1, RiskR2, RiskR3} }, func(q *ActionRequest) { q.Risk = RiskR4 }, nil, OutcomeDeny, CodeRiskNotAllowed},
+		{"R4 without cleanup", func(r *RoE) { r.AllowedRisks = []RiskClass{RiskR0, RiskR1, RiskR2, RiskR3, RiskR4} }, func(q *ActionRequest) { q.Risk = RiskR4 }, approval(RiskR4, "dc01.lab.example.test", "T1046", now.Add(time.Hour)), OutcomeDeny, CodeCleanupRequired},
+		{"R4 without approval", func(r *RoE) { r.AllowedRisks = []RiskClass{RiskR0, RiskR1, RiskR2, RiskR3, RiskR4} }, func(q *ActionRequest) {
+			q.Risk = RiskR4
+			q.CleanupPlan = "remove canary"
+			exp := now.Add(30 * time.Minute)
+			q.CleanupExpiresAt = &exp
+		}, nil, OutcomeRequireApproval, CodeApprovalRequired},
+		{"R4 with cleanup and approval", func(r *RoE) { r.AllowedRisks = []RiskClass{RiskR0, RiskR1, RiskR2, RiskR3, RiskR4} }, func(q *ActionRequest) {
+			q.Risk = RiskR4
+			q.CleanupPlan = "remove canary"
+			exp := now.Add(30 * time.Minute)
+			q.CleanupExpiresAt = &exp
+		}, approval(RiskR4, "dc01.lab.example.test", "T1046", now.Add(time.Hour)), OutcomeAllow, CodeApproved},
 		{"risk not allowed", func(r *RoE) { r.AllowedRisks = []RiskClass{RiskR0} }, func(q *ActionRequest) { q.Risk = RiskR1 }, nil, OutcomeDeny, CodeRiskNotAllowed},
+		{"url param out of scope", nil, func(q *ActionRequest) { q.Params = map[string]string{"url": "http://198.51.100.11:8080/"} }, nil, OutcomeDeny, CodeTargetOutOfScope},
+		{"url param in scope", nil, func(q *ActionRequest) { q.Params = map[string]string{"url": "http://198.51.100.10:8080/x"} }, nil, OutcomeAllow, CodeAllowedLowRisk},
+		{"url param excluded host", nil, func(q *ActionRequest) { q.Params = map[string]string{"url": "http://prod.lab.example.test/"} }, nil, OutcomeDeny, CodeTargetOutOfScope},
+		{"url param invalid scheme", nil, func(q *ActionRequest) { q.Params = map[string]string{"url": "ftp://198.51.100.10/"} }, nil, OutcomeDeny, CodeTargetOutOfScope},
 		{"invalid technique", nil, func(q *ActionRequest) { q.Technique = "nuclei" }, nil, OutcomeDeny, CodeInvalidTechnique},
 		{"hop over limit", func(r *RoE) { r.MaxHops = 2 }, func(q *ActionRequest) { q.Hop = 3 }, nil, OutcomeDeny, CodeHopLimit},
 		{"hop at limit", func(r *RoE) { r.MaxHops = 2 }, func(q *ActionRequest) { q.Hop = 2 }, nil, OutcomeAllow, CodeAllowedLowRisk},

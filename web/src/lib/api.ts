@@ -21,7 +21,7 @@ import { clearSession } from "@/lib/auth";
 import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
 import { mockHandle } from "@/lib/mock/handler";
-import type { RedAction, RedActionInput, RedAuditEntry, RedRoE, RedRoEDraft, RedStatus } from "@/lib/red-team";
+import type { RedAction, RedActionInput, RedAuditEntry, RedRoE, RedRoEDraft, RedStatus, RedTechnique } from "@/lib/red-team";
 import { SSEStream } from "@/lib/sse";
 import type {
   ActiveFindingRetest,
@@ -1807,12 +1807,14 @@ export const api = {
   revokeTaskTargetPin: (taskId: string, pinId: number) =>
     post<TargetPin>(`/tasks/${encodeURIComponent(taskId)}/target-pins/${pinId}/revoke`, {}),
 
-  // ---- ARTEX Red control plane (opt-in; rules of engagement, approvals, audit) ----
-  // Author: Suhail Akhtar - Enhancement: client for the /red endpoints. They only manage
-  // authorization state; nothing here executes an action. While the module is off every
-  // endpoint except status answers 404, so callers read status first.
+  // ---- ARTEX Red control plane + execution layer (opt-in; rules of engagement, approvals, audit) ----
+  // Author: Suhail Akhtar - Enhancement: client for the /red endpoints, including the
+  // technique catalog and executing/cleaning approved actions. While the module is off
+  // every endpoint except status answers 404, so callers read status first.
   redTeam: {
     status: () => get<RedStatus>("/red/status"),
+    techniques: () =>
+      get<{ items: RedTechnique[] | null }>("/red/techniques").then((r) => arr(r.items)),
     roes: () => get<{ items: RedRoE[] | null }>("/red/roe").then((r) => arr(r.items)),
     roe: (id: number) => get<RedRoE>(`/red/roe/${id}`),
     createRoe: (draft: RedRoEDraft) => post<RedRoE>("/red/roe", draft),
@@ -1828,6 +1830,10 @@ export const api = {
       post<RedAction>(`/red/roe/${id}/actions/${actionId}/cancel`, { reason }),
     revokeApproval: (id: number, approvalId: number, reason: string) =>
       post<RedAction>(`/red/roe/${id}/approvals/${approvalId}/revoke`, { reason }),
+    executeAction: (id: number, actionId: number) =>
+      post<RedAction>(`/red/roe/${id}/actions/${actionId}/execute`, {}),
+    cleanupAction: (id: number, actionId: number) =>
+      post<RedAction>(`/red/roe/${id}/actions/${actionId}/cleanup`, {}),
     audit: (id: number, limit = 100) =>
       get<{ items: RedAuditEntry[] | null }>(`/red/roe/${id}/audit?limit=${limit}`).then((r) => arr(r.items)),
   },

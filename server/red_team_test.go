@@ -165,9 +165,9 @@ func TestRedTeamAPILifecycleHTTP(t *testing.T) {
 		body any
 	}{
 		{"malformed JSON", "{"},
-		{"R4 allowed", redteam.RoE{
-			Name: marker + "bad-r4", AuthorizationRef: "ROE-1", Targets: []redteam.Target{{Kind: "ip", Value: "198.51.100.10"}},
-			AllowedRisks: []redteam.RiskClass{redteam.RiskR0, redteam.RiskR4}, Autonomy: redteam.AutonomyGated,
+		{"unknown risk", redteam.RoE{
+			Name: marker + "bad-risk", AuthorizationRef: "ROE-1", Targets: []redteam.Target{{Kind: "ip", Value: "198.51.100.10"}},
+			AllowedRisks: []redteam.RiskClass{redteam.RiskR0, "R9"}, Autonomy: redteam.AutonomyGated,
 		}},
 		{"wildcard target", redteam.RoE{
 			Name: marker + "bad-wild", AuthorizationRef: "ROE-1", Targets: []redteam.Target{{Kind: "domain", Value: "*.lab.example.test"}},
@@ -528,10 +528,10 @@ func TestRedTeamCancelAndRevokeApprovalHTTP(t *testing.T) {
 		t.Fatalf("revoke missing approval = %d %s, want 404", rec.Code, rec.Body)
 	}
 
-	// Approved R0 action can be cancelled; audit contains both new kinds.
-	a3 := propose(redteam.RiskR0, "dc01.lab.example.test")
+	// A directly allowed R1 action (T1078's catalog class) can be cancelled; audit contains both new kinds.
+	a3 := propose(redteam.RiskR1, "dc01.lab.example.test")
 	if rec := f.do("POST", fmt.Sprintf("/api/red/roe/%d/actions/%d/cancel", roe.ID, a3.ID), map[string]any{"reason": "no longer needed"}, true); rec.Code != http.StatusOK {
-		t.Fatalf("cancel R0 = %d %s", rec.Code, rec.Body)
+		t.Fatalf("cancel R1 = %d %s", rec.Code, rec.Body)
 	}
 	rec = f.do("GET", fmt.Sprintf("/api/red/roe/%d/audit", roe.ID), nil, true)
 	if rec.Code != http.StatusOK {

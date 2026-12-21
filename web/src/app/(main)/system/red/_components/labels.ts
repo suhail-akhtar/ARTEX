@@ -8,6 +8,7 @@ import type {
   RedAutonomy,
   RedFormError,
   RedOutcome,
+  RedParamError,
   RedRisk,
   RedRoEStatus,
   RedScopeError,
@@ -24,7 +25,7 @@ export function riskLabel(risk: RedRisk): string {
     case "R3":
       return t("R3 · Lateral / persistence / collection");
     default:
-      return t("R4 · Impact / exfiltration (never allowed)");
+      return t("R4 · Impact / exfiltration");
   }
 }
 
@@ -41,7 +42,9 @@ export function riskHint(risk: RedRisk): string {
         "Requires a matching operator approval plus a cleanup plan and a future cleanup expiry within the RoE window.",
       );
     default:
-      return t("Impact and exfiltration are never allowed by this module.");
+      return t(
+        "Requires a matching operator approval plus a cleanup plan and a future cleanup expiry within the RoE window.",
+      );
   }
 }
 
@@ -64,9 +67,9 @@ export function autonomyHint(level: RedAutonomy): string {
       return t("Every action requires operator approval.");
     case "L1_assist":
     case "L2_gated":
-      return t("R0 and R1 are allowed automatically within scope; R2 and R3 require operator approval.");
+      return t("R0 and R1 are allowed automatically within scope; R2, R3 and R4 require operator approval.");
     default:
-      return t("Allowed only when lab=true; R2 and R3 still require operator approval in this phase.");
+      return t("Allowed only when lab=true; R2, R3 and R4 still require operator approval in this phase.");
   }
 }
 
@@ -87,6 +90,12 @@ export function actionStateLabel(state: RedActionState): string {
       return t("Approved");
     case "awaiting_approval":
       return t("Awaiting approval");
+    case "running":
+      return t("Running");
+    case "succeeded":
+      return t("Succeeded");
+    case "failed":
+      return t("Failed");
     default:
       return t("Denied");
   }
@@ -136,6 +145,20 @@ export function scopeErrorMessage(e: RedScopeError): string {
   }
 }
 
+export function paramErrorMessage(e: RedParamError): string {
+  const vars = { line: e.line, text: e.text };
+  switch (e.code) {
+    case "format":
+      return t("Line {line}: expected key=value, got “{text}”.", vars);
+    case "key":
+      return t("Line {line}: “{text}” does not start with a valid parameter name.", vars);
+    case "duplicate":
+      return t("Line {line}: parameter “{text}” is set twice.", vars);
+    default:
+      return t("Line {line}: value in “{text}” is too long or there are too many parameters.", vars);
+  }
+}
+
 // formErrorMessages returns the lines to show under a field.
 export function formErrorMessages(e: RedFormError): string[] {
   switch (e.code) {
@@ -153,6 +176,13 @@ export function formErrorMessages(e: RedFormError): string[] {
       return [t("Add at least one entry, one per line, as kind:value.")];
     case "risk_required":
       return [t("Select at least one allowed risk.")];
+    case "params_invalid": {
+      const params = e.params ?? [];
+      const shown = params.slice(0, MAX_SCOPE_ERRORS_SHOWN).map(paramErrorMessage);
+      const more = params.length - shown.length;
+      if (more > 0) shown.push(t("…and {count} more lines with problems.", { count: more }));
+      return shown;
+    }
     default: {
       const scope = e.scope ?? [];
       const shown = scope.slice(0, MAX_SCOPE_ERRORS_SHOWN).map(scopeErrorMessage);

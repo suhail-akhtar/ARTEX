@@ -33,6 +33,7 @@ export const queryKeys = {
   taskJepa: (taskId: string) => ["taskJepa", taskId] as const,
   // Author: Suhail Akhtar - Enhancement: ARTEX Red console query keys.
   redStatus: () => ["redStatus"] as const,
+  redTechniques: () => ["redTechniques"] as const,
   redRoes: () => ["redRoes"] as const,
   redRoe: (id: number) => ["redRoe", id] as const,
   redActions: (id: number) => ["redActions", id] as const,

@@ -9,11 +9,15 @@ import {
   datetimeLocalToRFC3339,
   emptyActionForm,
   emptyRoEForm,
+  findTechnique,
+  formatParams,
+  formatParamsDisplay,
   isValidCIDR,
   isValidDomain,
   isValidIP,
   newestFirst,
   normalizeStatus,
+  parseParamLines,
   parseScopeLines,
   riskNeedsCleanup,
   riskTone,
@@ -180,7 +184,7 @@ test("an RoE window needs real dates in order", () => {
   assert.equal(bad.errors[0].code, "invalid_date");
 });
 
-test("an action needs a target and technique; R3 also needs a cleanup plan and expiry", () => {
+test("an action needs a target and technique; R3 and R4 also need a cleanup plan and expiry", () => {
   const blank = validateActionForm(emptyActionForm());
   assert.equal(blank.ok, false);
   assert.deepEqual(blank.errors.map((e) => e.field).sort(), ["target", "technique"]);
@@ -193,6 +197,10 @@ test("an action needs a target and technique; R3 also needs a cleanup plan and e
   assert.equal(r3.ok, false);
   assert.deepEqual(r3.errors.map((e) => e.field).sort(), ["cleanup_expires_at", "cleanup_plan"]);
 
+  const r4 = validateActionForm({ ...emptyActionForm(), target: "h", technique: "T1485", risk: "R4" });
+  assert.equal(r4.ok, false);
+  assert.deepEqual(r4.errors.map((e) => e.field).sort(), ["cleanup_expires_at", "cleanup_plan"]);
+
   const r3ok = validateActionForm({
     ...emptyActionForm(),
     target: "h",
@@ -200,18 +208,58 @@ test("an action needs a target and technique; R3 also needs a cleanup plan and e
     risk: "R3",
     hop: "2",
     description: " drop a marker ",
+    params: "username=op\npassword= pw \n# comment",
     cleanup_plan: "remove the marker",
     cleanup_expires_at: "2026-05-01T18:00",
   });
   assert.equal(r3ok.ok, true);
   assert.equal(r3ok.value.hop, 2);
   assert.equal(r3ok.value.description, "drop a marker");
+  assert.deepEqual(r3ok.value.params, { username: "op", password: "pw" });
   assert.equal(r3ok.value.cleanup_plan, "remove the marker");
   assert.match(r3ok.value.cleanup_expires_at, /Z$/);
 
+  const badParams = validateActionForm({
+    ...emptyActionForm(),
+    target: "h",
+    technique: "T1046",
+    risk: "R0",
+    params: "ports\nBad-Key=1\nports=80\nports=443",
+  });
+  assert.equal(badParams.ok, false);
+  assert.equal(badParams.errors[0].field, "params");
+  assert.equal(badParams.errors[0].code, "params_invalid");
+  assert.deepEqual(
+    badParams.errors[0].params.map((e) => e.code),
+    ["format", "key", "duplicate"],
+  );
+
   assert.equal(validateActionForm({ ...emptyActionForm(), target: "h", technique: "t", hop: "x" }).ok, false);
   assert.equal(riskNeedsCleanup("R3"), true);
+  assert.equal(riskNeedsCleanup("R4"), true);
   assert.equal(riskNeedsCleanup("R2"), false);
+});
+
+test("parameter lines parse key=value, format back and find catalog techniques", () => {
+  const parsed = parseParamLines(" Port = 80,443 \n\n# note\nusername=op\nurl=http://198.51.100.10:8080/x\n");
+  assert.deepEqual(parsed.errors, []);
+  assert.deepEqual(parsed.params, {
+    port: "80,443",
+    username: "op",
+    url: "http://198.51.100.10:8080/x",
+  });
+  assert.equal(formatParams(parsed.params), "port=80,443\nurl=http://198.51.100.10:8080/x\nusername=op");
+  assert.equal(formatParams(undefined), "");
+  // The action row masks credential-looking values and leaves the rest visible.
+  assert.equal(
+    formatParamsDisplay({ username: "op", password: "hunter2", url: "http://h/x" }),
+    'password=•••\nurl=http://h/x\nusername=op',
+  );
+  assert.equal(formatParamsDisplay(undefined), "");
+  const catalog = [{ id: "T1046", name: "Network Service Discovery" }];
+  assert.equal(findTechnique(catalog, " t1046 ")?.name, "Network Service Discovery");
+  assert.equal(findTechnique(catalog, "T9999"), undefined);
+  assert.equal(findTechnique(null, "T1046"), undefined);
 });
 
 test("tones map risks, statuses and states", () => {
@@ -223,6 +271,9 @@ test("tones map risks, statuses and states", () => {
   assert.equal(roeStatusTone("active"), "success");
   assert.equal(roeStatusTone("revoked"), "danger");
   assert.equal(actionStateTone("approved"), "success");
+  assert.equal(actionStateTone("succeeded"), "success");
+  assert.equal(actionStateTone("running"), "info");
+  assert.equal(actionStateTone("failed"), "danger");
   assert.equal(actionStateTone("awaiting_approval"), "warning");
   assert.equal(actionStateTone("denied"), "danger");
 });
@@ -235,17 +286,62 @@ test("RoE and action operations follow their state", () => {
   assert.equal(canProposeAction({ status: "revoked" }), false);
   assert.equal(canProposeAction({ status: "active" }), true);
 
-  assert.deepEqual(actionOps({ state: "awaiting_approval" }), { approve: true, cancel: true, revokeApproval: false });
+  assert.deepEqual(actionOps({ state: "awaiting_approval" }), {
+    approve: true,
+    cancel: true,
+    revokeApproval: false,
+    execute: false,
+    cleanup: false,
+  });
   assert.deepEqual(actionOps({ state: "approved", approval_id: 9 }), {
     approve: false,
     cancel: true,
     revokeApproval: true,
+    execute: true,
+    cleanup: false,
   });
-  assert.deepEqual(actionOps({ state: "approved" }), { approve: false, cancel: true, revokeApproval: false });
+  assert.deepEqual(actionOps({ state: "approved" }), {
+    approve: false,
+    cancel: true,
+    revokeApproval: false,
+    execute: true,
+    cleanup: false,
+  });
   assert.deepEqual(actionOps({ state: "denied", approval_id: 9 }), {
     approve: false,
     cancel: false,
     revokeApproval: false,
+    execute: false,
+    cleanup: false,
+  });
+  // Executed actions can be cleaned up once, while they have no cleaned_at.
+  assert.deepEqual(actionOps({ state: "succeeded" }), {
+    approve: false,
+    cancel: false,
+    revokeApproval: false,
+    execute: false,
+    cleanup: true,
+  });
+  assert.deepEqual(actionOps({ state: "failed" }), {
+    approve: false,
+    cancel: false,
+    revokeApproval: false,
+    execute: false,
+    cleanup: true,
+  });
+  assert.deepEqual(actionOps({ state: "succeeded", cleaned_at: "2026-05-01T18:00:00Z" }), {
+    approve: false,
+    cancel: false,
+    revokeApproval: false,
+    execute: false,
+    cleanup: false,
+  });
+  assert.deepEqual(actionOps({ state: "running" }), {
+    approve: false,
+    cancel: false,
+    revokeApproval: false,
+    execute: false,
+    cleanup: false,
   });
 });
 

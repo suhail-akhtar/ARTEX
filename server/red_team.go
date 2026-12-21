@@ -21,6 +21,7 @@ import (
 
 func (s *Server) registerRedTeamRoutes(mux *apiMux) {
 	s.handle(mux, "GET /api/red/status", perm.Authenticated, s.redTeamStatus)
+	s.handle(mux, "GET /api/red/techniques", perm.Authenticated, s.redTeamTechniques)
 	s.handle(mux, "GET /api/red/roe", perm.Authenticated, s.redTeamListRoE)
 	s.handle(mux, "POST /api/red/roe", perm.Authenticated, s.redTeamCreateRoE)
 	s.handle(mux, "GET /api/red/roe/{id}", perm.Authenticated, s.redTeamGetRoE)
@@ -31,6 +32,8 @@ func (s *Server) registerRedTeamRoutes(mux *apiMux) {
 	s.handle(mux, "POST /api/red/roe/{id}/actions", perm.Authenticated, s.redTeamProposeAction)
 	s.handle(mux, "POST /api/red/roe/{id}/actions/{actionID}/approve", perm.Authenticated, s.redTeamApproveAction)
 	s.handle(mux, "POST /api/red/roe/{id}/actions/{actionID}/cancel", perm.Authenticated, s.redTeamCancelAction)
+	s.handle(mux, "POST /api/red/roe/{id}/actions/{actionID}/execute", perm.Authenticated, s.redTeamExecuteAction)
+	s.handle(mux, "POST /api/red/roe/{id}/actions/{actionID}/cleanup", perm.Authenticated, s.redTeamCleanupAction)
 	s.handle(mux, "POST /api/red/roe/{id}/approvals/{approvalID}/revoke", perm.Authenticated, s.redTeamRevokeApproval)
 	s.handle(mux, "GET /api/red/roe/{id}/audit", perm.Authenticated, s.redTeamListAudit)
 }
@@ -90,6 +93,8 @@ func writeRedTeamError(w http.ResponseWriter, err error) {
 	var ve *redteam.ValidationError
 	switch {
 	case errors.As(err, &ve):
+		writeErr(w, 400, err.Error())
+	case errors.Is(err, redteam.ErrNotExecutable):
 		writeErr(w, 400, err.Error())
 	case errors.Is(err, db.ErrRedNotFound):
 		writeErr(w, 404, err.Error())

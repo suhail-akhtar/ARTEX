@@ -33,6 +33,7 @@ import (
 	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/artex/llmrec"
+	"github.com/Autumn-27/artex/redteam"
 	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/artex/server/perm"
 	"github.com/Autumn-27/artex/traffic"
@@ -62,9 +63,12 @@ type Server struct {
 	dnslogService dnslogService
 	dnslogWG      sync.WaitGroup
 	dnslogCfgFn   func() (dnslogConfigValue, error) // optional test seam; nil reads DB setting
-	m             *Manager
-	engine        *Engine
-	ctx           context.Context
+	// redRunner runs approved ARTEX Red technique scripts; nil uses the local
+	// Python runner (redTeamRunner). Tests set it to a fake runner.
+	redRunner redteam.Runner
+	m         *Manager
+	engine    *Engine
+	ctx       context.Context
 
 	proxyChecks sync.Map // ids of the proxy pool entries being checked
 
@@ -365,7 +369,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		}
 		go s.runEventListener(s.ctx)       // database change notices → GET /api/events
 		go s.runOperatorActionPrune(s.ctx) // operator action log retention
-		logSink.SetDB(ctx, m.pg) // restore last 100 log rows and enable async persistence
+		logSink.SetDB(ctx, m.pg)           // restore last 100 log rows and enable async persistence
 	}
 	// precedence: persisted DB config > env.
 	if cfg, ok := s.loadLLMConfig(); ok {

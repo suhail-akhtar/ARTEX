@@ -6,10 +6,10 @@
 
 export type RedScopeKind = "domain" | "ip" | "cidr";
 export type RedRisk = "R0" | "R1" | "R2" | "R3" | "R4";
-export type RedRoERisk = "R0" | "R1" | "R2" | "R3";
+export type RedRoERisk = "R0" | "R1" | "R2" | "R3" | "R4";
 export type RedAutonomy = "L0_manual" | "L1_assist" | "L2_gated" | "L3_bounded";
 export type RedRoEStatus = "draft" | "active" | "revoked";
-export type RedActionState = "awaiting_approval" | "approved" | "denied";
+export type RedActionState = "awaiting_approval" | "approved" | "running" | "succeeded" | "failed" | "denied";
 export type RedOutcome = "allow" | "require_approval" | "deny";
 
 export interface RedScopeEntry {
@@ -77,12 +77,20 @@ export interface RedAction {
   risk: RedRisk;
   technique: string;
   description?: string;
+  params?: Record<string, string>;
   hop: number;
   cleanup_plan?: string;
   cleanup_expires_at?: string;
   state: RedActionState;
   decision: RedDecision;
   approval_id?: number;
+  exit_code?: number;
+  output?: string;
+  evidence?: Record<string, unknown>;
+  started_at?: string;
+  finished_at?: string;
+  cleaned_at?: string;
+  cleanup_output?: string;
   created_at?: string;
   updated_at?: string;
 }
@@ -92,9 +100,31 @@ export interface RedActionInput {
   risk: RedRisk;
   technique: string;
   description?: string;
+  params?: Record<string, string>;
   hop?: number;
   cleanup_plan?: string;
   cleanup_expires_at?: string;
+}
+
+export interface RedTechniqueParam {
+  name: string;
+  description: string;
+  required?: boolean;
+  default?: string;
+  example?: string;
+}
+
+export interface RedTechnique {
+  id: string;
+  name: string;
+  tactic: string;
+  tactic_name: string;
+  risk: RedRisk;
+  summary: string;
+  params?: RedTechniqueParam[];
+  timeout_seconds: number;
+  cleanup?: string;
+  reference: string;
 }
 
 export interface RedAuditEntry {
@@ -106,7 +136,7 @@ export interface RedAuditEntry {
   created_at?: string;
 }
 
-export const RED_ROE_RISKS: readonly RedRoERisk[] = ["R0", "R1", "R2", "R3"];
+export const RED_ROE_RISKS: readonly RedRoERisk[] = ["R0", "R1", "R2", "R3", "R4"];
 export const RED_ACTION_RISKS: readonly RedRisk[] = ["R0", "R1", "R2", "R3", "R4"];
 export const RED_AUTONOMY_LEVELS: readonly RedAutonomy[] = ["L0_manual", "L1_assist", "L2_gated", "L3_bounded"];
 export const RED_DEFAULT_MAX_HOSTS = 64;
@@ -305,6 +335,7 @@ export type RedFormErrorCode =
   | "invalid_number"
   | "scope_required"
   | "scope_invalid"
+  | "params_invalid"
   | "risk_required";
 
 export interface RedFormError {
@@ -312,6 +343,8 @@ export interface RedFormError {
   code: RedFormErrorCode;
   // Scope parse errors for the targets / exclusions fields.
   scope?: RedScopeError[];
+  // Parameter parse errors for the params field.
+  params?: RedParamError[];
 }
 
 export type RedValidation<T> = { ok: true; value: T } | { ok: false; errors: RedFormError[] };
@@ -398,6 +431,102 @@ export function validateRoEForm(form: RedRoEForm): RedValidation<RedRoEDraft> {
 }
 
 // ---------------------------------------------------------------------------
+// Technique parameters: one `key=value` entry per line.
+// ---------------------------------------------------------------------------
+
+export type RedParamErrorCode = "format" | "key" | "duplicate" | "value";
+
+export interface RedParamError {
+  line: number; // 1-based line number in the text
+  text: string;
+  code: RedParamErrorCode;
+}
+
+export interface RedParamParse {
+  params: Record<string, string>;
+  errors: RedParamError[];
+}
+
+const PARAM_KEY = /^[a-z][a-z0-9_]{0,39}$/;
+const PARAM_VALUE_MAX = 2000;
+const PARAM_COUNT_MAX = 20;
+
+// parseParamLines turns the parameters textarea into the params object the API
+// takes. One `key=value` per line; blank lines and `#` comments are skipped;
+// keys are lower-cased.
+export function parseParamLines(text: string): RedParamParse {
+  const params: Record<string, string> = {};
+  const errors: RedParamError[] = [];
+  let count = 0;
+  text.split(/\r?\n/).forEach((raw, index) => {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) return;
+    const line1 = index + 1;
+    const eq = line.indexOf("=");
+    if (eq <= 0) {
+      errors.push({ line: line1, text: line, code: "format" });
+      return;
+    }
+    const key = line.slice(0, eq).trim().toLowerCase();
+    const value = line.slice(eq + 1).trim();
+    if (!PARAM_KEY.test(key)) {
+      errors.push({ line: line1, text: line, code: "key" });
+      return;
+    }
+    if (value.length > PARAM_VALUE_MAX) {
+      errors.push({ line: line1, text: line, code: "value" });
+      return;
+    }
+    if (Object.hasOwn(params, key)) {
+      errors.push({ line: line1, text: line, code: "duplicate" });
+      return;
+    }
+    count += 1;
+    if (count > PARAM_COUNT_MAX) {
+      errors.push({ line: line1, text: line, code: "value" });
+      return;
+    }
+    params[key] = value;
+  });
+  return { params, errors };
+}
+
+// formatParams renders a params record as sorted `key=value` lines (for the
+// edit textarea and the action table).
+export function formatParams(params: Record<string, string> | null | undefined): string {
+  if (!params) return "";
+  return Object.keys(params)
+    .sort()
+    .map((key) => `${key}=${params[key]}`)
+    .join("\n");
+}
+
+const SECRET_PARAMS = new Set(["password", "passwords", "secret", "token"]);
+
+// redactParams masks credential-looking parameter values (password, secret,
+// token) so the action table never shows them on screen.
+export function redactParams(params: Record<string, string> | null | undefined): Record<string, string> {
+  if (!params) return {};
+  const out: Record<string, string> = {};
+  for (const key of Object.keys(params)) {
+    out[key] = SECRET_PARAMS.has(key.toLowerCase()) ? "•••" : params[key];
+  }
+  return out;
+}
+
+// formatParamsDisplay is formatParams with credential values masked, for the
+// action row.
+export function formatParamsDisplay(params: Record<string, string> | null | undefined): string {
+  return formatParams(redactParams(params));
+}
+
+// findTechnique looks up a catalog entry by ATT&CK id (case-insensitive).
+export function findTechnique(catalog: readonly RedTechnique[] | null | undefined, id: string): RedTechnique | undefined {
+  const want = id.trim().toUpperCase();
+  return (catalog ?? []).find((t) => t.id.toUpperCase() === want);
+}
+
+// ---------------------------------------------------------------------------
 // Propose-action form validation.
 // ---------------------------------------------------------------------------
 
@@ -406,6 +535,7 @@ export interface RedActionForm {
   risk: RedRisk;
   technique: string;
   description: string;
+  params: string;
   hop: string;
   cleanup_plan: string;
   cleanup_expires_at: string;
@@ -417,16 +547,17 @@ export function emptyActionForm(): RedActionForm {
     risk: "R0",
     technique: "",
     description: "",
+    params: "",
     hop: "0",
     cleanup_plan: "",
     cleanup_expires_at: "",
   };
 }
 
-// riskNeedsCleanup: an R3 action changes the target, so it must say how it is
-// undone and by when.
+// riskNeedsCleanup: an R3 or R4 action changes the target (or extracts from
+// it), so it must say how it is undone and by when.
 export function riskNeedsCleanup(risk: RedRisk): boolean {
-  return risk === "R3";
+  return risk === "R3" || risk === "R4";
 }
 
 export function validateActionForm(form: RedActionForm): RedValidation<RedActionInput> {
@@ -438,6 +569,11 @@ export function validateActionForm(form: RedActionForm): RedValidation<RedAction
 
   const hop = form.hop.trim() === "" ? 0 : parseInteger(form.hop, 0);
   if (hop === null) errors.push({ field: "hop", code: "invalid_number" });
+
+  const parsedParams = parseParamLines(form.params);
+  if (parsedParams.errors.length > 0) {
+    errors.push({ field: "params", code: "params_invalid", params: parsedParams.errors });
+  }
 
   const needsCleanup = riskNeedsCleanup(form.risk);
   const cleanupPlan = form.cleanup_plan.trim();
@@ -456,6 +592,7 @@ export function validateActionForm(form: RedActionForm): RedValidation<RedAction
   const input: RedActionInput = { target, risk: form.risk, technique, hop };
   const description = form.description.trim();
   if (description) input.description = description;
+  if (Object.keys(parsedParams.params).length > 0) input.params = parsedParams.params;
   if (cleanupPlan) input.cleanup_plan = cleanupPlan;
   if (cleanupExpires) input.cleanup_expires_at = cleanupExpires;
   return { ok: true, value: input };
@@ -487,8 +624,9 @@ export function roeStatusTone(status: RedRoEStatus): RedTone {
 }
 
 export function actionStateTone(state: RedActionState): RedTone {
-  if (state === "approved") return "success";
+  if (state === "approved" || state === "succeeded") return "success";
   if (state === "awaiting_approval") return "warning";
+  if (state === "running") return "info";
   return "danger";
 }
 
@@ -516,14 +654,23 @@ export interface RedActionOps {
   approve: boolean;
   cancel: boolean;
   revokeApproval: boolean;
+  execute: boolean;
+  cleanup: boolean;
 }
 
-export function actionOps(action: Pick<RedAction, "state" | "approval_id">): RedActionOps {
+// actionOps derives the row operations from an action's state: approve and
+// cancel before execution, revoke its approval while it is still approved,
+// execute an approved action, and clean up an executed action once (when the
+// technique has a cleanup script; the page suppresses cleanup otherwise).
+export function actionOps(action: Pick<RedAction, "state" | "approval_id" | "cleaned_at">): RedActionOps {
   const hasApproval = typeof action.approval_id === "number" && action.approval_id > 0;
+  const executed = action.state === "succeeded" || action.state === "failed";
   return {
     approve: action.state === "awaiting_approval",
     cancel: action.state === "awaiting_approval" || action.state === "approved",
     revokeApproval: action.state === "approved" && hasApproval,
+    execute: action.state === "approved",
+    cleanup: executed && !action.cleaned_at,
   };
 }
 

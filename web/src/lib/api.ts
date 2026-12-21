@@ -1,13 +1,15 @@
-import type { LLMCachePolicy, LLMPolicyInput } from "@/lib/types";
 import type {
   AssistantNote,
   AssistantPageContext,
   AssistantProposal,
   AssistantState,
   AttentionSnapshot,
+  LLMCachePolicy,
+  LLMPolicyInput,
   OperatorAction,
   TargetPin,
 } from "@/lib/types";
+
 // Real backend client. /api/* is proxied to the Go backend (next.config rewrites).
 // Returns the domain types in lib/types.ts. Shapes match the backend handlers;
 // a few fields the backend serializes differently (e.g. created_at as a unix int)
@@ -19,6 +21,7 @@ import { clearSession } from "@/lib/auth";
 import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
 import { mockHandle } from "@/lib/mock/handler";
+import type { RedAction, RedActionInput, RedAuditEntry, RedRoE, RedRoEDraft, RedStatus } from "@/lib/red-team";
 import { SSEStream } from "@/lib/sse";
 import type {
   ActiveFindingRetest,
@@ -1803,4 +1806,29 @@ export const api = {
     get<{ pins: TargetPin[] }>(`/tasks/${encodeURIComponent(taskId)}/target-pins`).then((r) => arr(r.pins)),
   revokeTaskTargetPin: (taskId: string, pinId: number) =>
     post<TargetPin>(`/tasks/${encodeURIComponent(taskId)}/target-pins/${pinId}/revoke`, {}),
+
+  // ---- ARTEX Red control plane (opt-in; rules of engagement, approvals, audit) ----
+  // Author: Suhail Akhtar - Enhancement: client for the /red endpoints. They only manage
+  // authorization state; nothing here executes an action. While the module is off every
+  // endpoint except status answers 404, so callers read status first.
+  redTeam: {
+    status: () => get<RedStatus>("/red/status"),
+    roes: () => get<{ items: RedRoE[] | null }>("/red/roe").then((r) => arr(r.items)),
+    roe: (id: number) => get<RedRoE>(`/red/roe/${id}`),
+    createRoe: (draft: RedRoEDraft) => post<RedRoE>("/red/roe", draft),
+    activateRoe: (id: number) => post<RedRoE>(`/red/roe/${id}/activate`),
+    revokeRoe: (id: number, reason: string) => post<RedRoE>(`/red/roe/${id}/revoke`, { reason }),
+    killSwitch: (id: number, engaged: boolean, reason: string) =>
+      post<RedRoE>(`/red/roe/${id}/kill-switch`, { engaged, reason }),
+    actions: (id: number) => get<{ items: RedAction[] | null }>(`/red/roe/${id}/actions`).then((r) => arr(r.items)),
+    proposeAction: (id: number, input: RedActionInput) => post<RedAction>(`/red/roe/${id}/actions`, input),
+    approveAction: (id: number, actionId: number, reason: string, ttlSeconds: number) =>
+      post<RedAction>(`/red/roe/${id}/actions/${actionId}/approve`, { reason, ttl_seconds: ttlSeconds }),
+    cancelAction: (id: number, actionId: number, reason: string) =>
+      post<RedAction>(`/red/roe/${id}/actions/${actionId}/cancel`, { reason }),
+    revokeApproval: (id: number, approvalId: number, reason: string) =>
+      post<RedAction>(`/red/roe/${id}/approvals/${approvalId}/revoke`, { reason }),
+    audit: (id: number, limit = 100) =>
+      get<{ items: RedAuditEntry[] | null }>(`/red/roe/${id}/audit?limit=${limit}`).then((r) => arr(r.items)),
+  },
 };

@@ -441,3 +441,113 @@ func TestRedTeamAPILifecycleHTTP(t *testing.T) {
 		t.Fatalf("audit after revoke = %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestRedTeamCancelAndRevokeApprovalHTTP(t *testing.T) {
+	f := newRedTeamHTTPFixture(t)
+	t.Setenv("ARTEX_RED_TEAM", "on")
+	marker := fmt.Sprintf("redAPI-cancel-%d ", time.Now().UnixNano())
+	f.cleanupRoE(marker)
+
+	start := time.Now().UTC().Add(-time.Hour)
+	end := time.Now().UTC().Add(2 * time.Hour)
+	draft := redteam.RoE{
+		Name: marker + "RoE", AuthorizationRef: "ROE-CANCEL-1", Lab: true,
+		Targets:      []redteam.Target{{Kind: "domain", Value: "lab.example.test"}},
+		AllowedRisks: []redteam.RiskClass{redteam.RiskR0, redteam.RiskR1, redteam.RiskR2},
+		Autonomy:     redteam.AutonomyGated, WindowStart: &start, WindowEnd: &end, MaxHosts: 8, MaxHops: 2,
+	}
+	rec := f.do("POST", "/api/red/roe", draft, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body)
+	}
+	roe := decodeRoE(t, rec)
+	if rec := f.do("POST", fmt.Sprintf("/api/red/roe/%d/activate", roe.ID), nil, true); rec.Code != http.StatusOK {
+		t.Fatalf("activate = %d %s", rec.Code, rec.Body)
+	}
+	actionPath := fmt.Sprintf("/api/red/roe/%d/actions", roe.ID)
+	propose := func(risk redteam.RiskClass, target string) redteam.Action {
+		t.Helper()
+		rec := f.do("POST", actionPath, redteam.ActionRequest{Target: target, Risk: risk, Technique: "T1078"}, true)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("propose = %d %s", rec.Code, rec.Body)
+		}
+		return decodeAction(t, rec)
+	}
+
+	// Cancel an awaiting action.
+	a := propose(redteam.RiskR2, "dc01.lab.example.test")
+	if a.State != redteam.StateAwaitingApproval {
+		t.Fatalf("action = %+v", a)
+	}
+	cancelPath := fmt.Sprintf("/api/red/roe/%d/actions/%d/cancel", roe.ID, a.ID)
+	if rec := f.do("POST", cancelPath, map[string]any{"reason": ""}, true); rec.Code != http.StatusBadRequest {
+		t.Fatalf("cancel without reason = %d %s, want 400", rec.Code, rec.Body)
+	}
+	rec = f.do("POST", cancelPath, map[string]any{"reason": "operator stop"}, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cancel = %d %s", rec.Code, rec.Body)
+	}
+	canceled := decodeAction(t, rec)
+	if canceled.State != redteam.StateDenied || canceled.Decision.Code != redteam.CodeActionCancelled || !strings.Contains(canceled.Decision.Reason, "cancelled by "+artexUsername+": operator stop") {
+		t.Fatalf("cancelled = %+v", canceled)
+	}
+	if rec := f.do("POST", cancelPath, map[string]any{"reason": "again"}, true); rec.Code != http.StatusConflict {
+		t.Fatalf("second cancel = %d %s, want 409", rec.Code, rec.Body)
+	}
+	if rec := f.do("POST", fmt.Sprintf("/api/red/roe/%d/actions/999999999/cancel", roe.ID), map[string]any{"reason": "missing"}, true); rec.Code != http.StatusNotFound {
+		t.Fatalf("cancel missing = %d %s, want 404", rec.Code, rec.Body)
+	}
+
+	// Approve, then revoke the approval through the approvals endpoint.
+	a2 := propose(redteam.RiskR2, "dc01.lab.example.test")
+	approvePath := fmt.Sprintf("/api/red/roe/%d/actions/%d/approve", roe.ID, a2.ID)
+	rec = f.do("POST", approvePath, map[string]any{"reason": "change window", "ttl_seconds": 600}, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approve = %d %s", rec.Code, rec.Body)
+	}
+	approved := decodeAction(t, rec)
+	if approved.State != redteam.StateApproved || approved.ApprovalID == nil {
+		t.Fatalf("approved = %+v", approved)
+	}
+	revokePath := fmt.Sprintf("/api/red/roe/%d/approvals/%d/revoke", roe.ID, *approved.ApprovalID)
+	if rec := f.do("POST", revokePath, map[string]any{"reason": " "}, true); rec.Code != http.StatusBadRequest {
+		t.Fatalf("revoke approval without reason = %d %s, want 400", rec.Code, rec.Body)
+	}
+	rec = f.do("POST", revokePath, map[string]any{"reason": "scope changed"}, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revoke approval = %d %s", rec.Code, rec.Body)
+	}
+	revoked := decodeAction(t, rec)
+	if revoked.State != redteam.StateDenied || revoked.Decision.Code != redteam.CodeApprovalRevoked || !strings.Contains(revoked.Decision.Reason, "approval revoked by "+artexUsername+": scope changed") {
+		t.Fatalf("revoked approval action = %+v", revoked)
+	}
+	if rec := f.do("POST", revokePath, map[string]any{"reason": "again"}, true); rec.Code != http.StatusConflict {
+		t.Fatalf("second revoke = %d %s, want 409", rec.Code, rec.Body)
+	}
+	if rec := f.do("POST", fmt.Sprintf("/api/red/roe/%d/approvals/999999999/revoke", roe.ID), map[string]any{"reason": "missing"}, true); rec.Code != http.StatusNotFound {
+		t.Fatalf("revoke missing approval = %d %s, want 404", rec.Code, rec.Body)
+	}
+
+	// Approved R0 action can be cancelled; audit contains both new kinds.
+	a3 := propose(redteam.RiskR0, "dc01.lab.example.test")
+	if rec := f.do("POST", fmt.Sprintf("/api/red/roe/%d/actions/%d/cancel", roe.ID, a3.ID), map[string]any{"reason": "no longer needed"}, true); rec.Code != http.StatusOK {
+		t.Fatalf("cancel R0 = %d %s", rec.Code, rec.Body)
+	}
+	rec = f.do("GET", fmt.Sprintf("/api/red/roe/%d/audit", roe.ID), nil, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("audit = %d %s", rec.Code, rec.Body)
+	}
+	var audit struct {
+		Items []redteam.AuditEntry `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &audit); err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]int{}
+	for _, e := range audit.Items {
+		kinds[e.Kind]++
+	}
+	if kinds["action.cancelled"] != 2 || kinds["approval.revoked"] != 1 {
+		t.Fatalf("audit counts = %v, want action.cancelled=2 approval.revoked=1", kinds)
+	}
+}

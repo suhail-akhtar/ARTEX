@@ -30,6 +30,8 @@ func (s *Server) registerRedTeamRoutes(mux *apiMux) {
 	s.handle(mux, "GET /api/red/roe/{id}/actions", perm.Authenticated, s.redTeamListActions)
 	s.handle(mux, "POST /api/red/roe/{id}/actions", perm.Authenticated, s.redTeamProposeAction)
 	s.handle(mux, "POST /api/red/roe/{id}/actions/{actionID}/approve", perm.Authenticated, s.redTeamApproveAction)
+	s.handle(mux, "POST /api/red/roe/{id}/actions/{actionID}/cancel", perm.Authenticated, s.redTeamCancelAction)
+	s.handle(mux, "POST /api/red/roe/{id}/approvals/{approvalID}/revoke", perm.Authenticated, s.redTeamRevokeApproval)
 	s.handle(mux, "GET /api/red/roe/{id}/audit", perm.Authenticated, s.redTeamListAudit)
 }
 
@@ -310,6 +312,70 @@ func (s *Server) redTeamApproveAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action, err := pg.ApproveRedAction(id, actionID, redTeamActor(r), req.Reason, time.Duration(req.TTLSeconds)*time.Second, time.Now().UTC())
+	if err != nil {
+		writeRedTeamError(w, err)
+		return
+	}
+	writeJSON(w, 200, action)
+}
+
+func (s *Server) redTeamCancelAction(w http.ResponseWriter, r *http.Request) {
+	if !s.requireRedTeam(w) {
+		return
+	}
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	id, ok := redTeamRoEID(w, r)
+	if !ok {
+		return
+	}
+	actionID, err := strconv.ParseInt(r.PathValue("actionID"), 10, 64)
+	if err != nil || actionID <= 0 {
+		writeErr(w, 400, "invalid action id")
+		return
+	}
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	action, err := pg.CancelRedAction(id, actionID, redTeamActor(r), req.Reason, time.Now().UTC())
+	if err != nil {
+		writeRedTeamError(w, err)
+		return
+	}
+	writeJSON(w, 200, action)
+}
+
+func (s *Server) redTeamRevokeApproval(w http.ResponseWriter, r *http.Request) {
+	if !s.requireRedTeam(w) {
+		return
+	}
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	id, ok := redTeamRoEID(w, r)
+	if !ok {
+		return
+	}
+	approvalID, err := strconv.ParseInt(r.PathValue("approvalID"), 10, 64)
+	if err != nil || approvalID <= 0 {
+		writeErr(w, 400, "invalid approval id")
+		return
+	}
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	action, err := pg.RevokeRedApproval(id, approvalID, redTeamActor(r), req.Reason, time.Now().UTC())
 	if err != nil {
 		writeRedTeamError(w, err)
 		return

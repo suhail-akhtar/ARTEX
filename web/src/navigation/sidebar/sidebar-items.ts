@@ -5,6 +5,7 @@ import {
   Brain,
   Bug,
   ClipboardList,
+  Crosshair,
   FolderOpen,
   Globe,
   HeartPulse,
@@ -145,6 +146,8 @@ export const sidebarItems: NavGroup[] = [
         related: [{ id: "asset-intercept", title: t("Asset Interception"), url: "/system/intercept/assets" }],
       },
       { id: "approvals", title: t("Approval history"), url: "/system/intercept/approvals", icon: ClipboardList },
+      // Author: Suhail Akhtar - Enhancement: opt-in ARTEX Red (rules of engagement) console.
+      { id: "red-team", title: t("Red team"), url: "/system/red", icon: Crosshair },
       {
         id: "notify",
         title: t("Notifications & chat bot"),

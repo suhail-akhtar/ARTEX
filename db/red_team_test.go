@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -386,5 +387,127 @@ func TestRedTeamBoundedAutonomyNeedsLabDB(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("L3 draft without lab stored: %d row(s)", n)
+	}
+}
+
+func TestRedTeamCancelAndRevokeApprovalDB(t *testing.T) {
+	d, marker := redTeamDB(t)
+	now := time.Now().UTC()
+	roe, err := d.CreateRedRoE(redTeamDraft(marker), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roe, err = d.ActivateRedRoE(roe.ID, "alice", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	propose := func(risk redteam.RiskClass, target string) redteam.Action {
+		t.Helper()
+		a, err := d.ProposeRedAction(roe.ID, redteam.ActionRequest{Target: target, Risk: risk, Technique: "T1078"}, "planner", now)
+		if err != nil {
+			t.Fatalf("propose: %v", err)
+		}
+		return a
+	}
+
+	// Cancel an action awaiting approval: validation first, then the transition.
+	a := propose(redteam.RiskR2, "dc01.lab.example.test")
+	if a.State != redteam.StateAwaitingApproval {
+		t.Fatalf("action = %+v", a)
+	}
+	assertValidationErr(t, func() error {
+		_, err := d.CancelRedAction(roe.ID, a.ID, " ", "reason", now)
+		return err
+	}(), "actor")
+	assertValidationErr(t, func() error {
+		_, err := d.CancelRedAction(roe.ID, a.ID, "alice", " ", now)
+		return err
+	}(), "reason")
+	canceled, err := d.CancelRedAction(roe.ID, a.ID, "alice", "operator stop", now)
+	if err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if canceled.State != redteam.StateDenied || canceled.Decision.Outcome != redteam.OutcomeDeny || canceled.Decision.Code != redteam.CodeActionCancelled || !strings.Contains(canceled.Decision.Reason, "cancelled by alice: operator stop") {
+		t.Fatalf("cancelled = %+v", canceled)
+	}
+	if _, err := d.CancelRedAction(roe.ID, a.ID, "alice", "again", now); !errors.Is(err, ErrRedConflict) {
+		t.Fatalf("second cancel: %v, want ErrRedConflict", err)
+	}
+	if _, err := d.CancelRedAction(roe.ID, a.ID+1_000_000, "alice", "missing", now); !errors.Is(err, ErrRedNotFound) {
+		t.Fatalf("cancel missing action: %v, want ErrRedNotFound", err)
+	}
+	if _, err := d.CancelRedAction(roe.ID+1_000_000, a.ID, "alice", "missing roe", now); !errors.Is(err, ErrRedNotFound) {
+		t.Fatalf("cancel missing roe: %v, want ErrRedNotFound", err)
+	}
+
+	// Approve then cancel: the approval is revoked in the same transaction.
+	a2 := propose(redteam.RiskR2, "dc01.lab.example.test")
+	approved2, err := d.ApproveRedAction(roe.ID, a2.ID, "alice", "change window", 10*time.Minute, now)
+	if err != nil || approved2.ApprovalID == nil {
+		t.Fatalf("approve R2: %+v %v", approved2, err)
+	}
+	canceled2, err := d.CancelRedAction(roe.ID, a2.ID, "alice", "changed mind", now)
+	if err != nil || canceled2.State != redteam.StateDenied || canceled2.Decision.Code != redteam.CodeActionCancelled {
+		t.Fatalf("cancel approved = %+v %v", canceled2, err)
+	}
+	var revokedAt sql.NullTime
+	var revokedReason string
+	if err := d.QueryRow(`SELECT revoked_at, revoked_reason FROM red_approvals WHERE id=$1`, *approved2.ApprovalID).Scan(&revokedAt, &revokedReason); err != nil {
+		t.Fatal(err)
+	}
+	if !revokedAt.Valid || !strings.Contains(revokedReason, "cancelled by alice: changed mind") {
+		t.Fatalf("approval after cancel: revoked=%v reason=%q", revokedAt.Valid, revokedReason)
+	}
+
+	// Approve then revoke the approval directly: action becomes denied.
+	a3 := propose(redteam.RiskR2, "dc01.lab.example.test")
+	approved3, err := d.ApproveRedAction(roe.ID, a3.ID, "alice", "change window", 10*time.Minute, now)
+	if err != nil || approved3.ApprovalID == nil {
+		t.Fatalf("approve R2 #2: %+v %v", approved3, err)
+	}
+	assertValidationErr(t, func() error {
+		_, err := d.RevokeRedApproval(roe.ID, *approved3.ApprovalID, "alice", " ", now)
+		return err
+	}(), "reason")
+	revokedAction, err := d.RevokeRedApproval(roe.ID, *approved3.ApprovalID, "alice", "scope changed", now)
+	if err != nil {
+		t.Fatalf("revoke approval: %v", err)
+	}
+	if revokedAction.State != redteam.StateDenied || revokedAction.Decision.Code != redteam.CodeApprovalRevoked || !strings.Contains(revokedAction.Decision.Reason, "approval revoked by alice: scope changed") {
+		t.Fatalf("revoked approval action = %+v", revokedAction)
+	}
+	if _, err := d.RevokeRedApproval(roe.ID, *approved3.ApprovalID, "alice", "again", now); !errors.Is(err, ErrRedConflict) {
+		t.Fatalf("second revoke: %v, want ErrRedConflict", err)
+	}
+	if _, err := d.RevokeRedApproval(roe.ID, *approved3.ApprovalID+1_000_000, "alice", "missing", now); !errors.Is(err, ErrRedNotFound) {
+		t.Fatalf("revoke missing approval: %v, want ErrRedNotFound", err)
+	}
+	if err := d.QueryRow(`SELECT revoked_at, revoked_reason FROM red_approvals WHERE id=$1`, *approved3.ApprovalID).Scan(&revokedAt, &revokedReason); err != nil {
+		t.Fatal(err)
+	}
+	if !revokedAt.Valid || !strings.Contains(revokedReason, "approval revoked by alice: scope changed") {
+		t.Fatalf("approval after revoke: revoked=%v reason=%q", revokedAt.Valid, revokedReason)
+	}
+
+	// A directly allowed R0 action can also be cancelled.
+	a4 := propose(redteam.RiskR0, "198.51.100.10")
+	canceled4, err := d.CancelRedAction(roe.ID, a4.ID, "alice", "no longer needed", now)
+	if err != nil || canceled4.State != redteam.StateDenied || canceled4.Decision.Code != redteam.CodeActionCancelled {
+		t.Fatalf("cancel R0 = %+v %v", canceled4, err)
+	}
+
+	audit, err := d.ListRedAudit(roe.ID, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]int{}
+	for _, e := range audit {
+		kinds[e.Kind]++
+	}
+	if kinds["action.cancelled"] != 3 {
+		t.Errorf("action.cancelled audit count = %d, want 3", kinds["action.cancelled"])
+	}
+	if kinds["approval.revoked"] != 1 {
+		t.Errorf("approval.revoked audit count = %d, want 1", kinds["approval.revoked"])
 	}
 }

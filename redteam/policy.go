@@ -34,6 +34,8 @@ const (
 	CodeAllowedLowRisk   = "allowed_low_risk"
 	CodeManualApproval   = "manual_approval_required"
 	CodeApproved         = "approved"
+	CodeActionCancelled  = "action_cancelled"
+	CodeApprovalRevoked  = "approval_revoked"
 )
 
 // Decision is the policy engine's verdict.

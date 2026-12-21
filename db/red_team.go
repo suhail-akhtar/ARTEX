@@ -496,6 +496,137 @@ WHERE id=$1 AND roe_id=$2 RETURNING `+redActionCols,
 	return updated, nil
 }
 
+// CancelRedAction cancels an action that is still awaiting approval or was
+// approved but not executed. Any approval recorded for it is revoked in the
+// same transaction and the action becomes denied with code action_cancelled.
+func (d *DB) CancelRedAction(roeID, actionID int64, actor, reason string, now time.Time) (redteam.Action, error) {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		return redteam.Action{}, &redteam.ValidationError{Field: "actor", Message: "is required"}
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return redteam.Action{}, &redteam.ValidationError{Field: "reason", Message: "is required"}
+	}
+	tx, err := d.Begin()
+	if err != nil {
+		return redteam.Action{}, err
+	}
+	defer tx.Rollback()
+	var roeIDCheck int64
+	err = tx.QueryRow(`SELECT id FROM red_roe WHERE id=$1 FOR UPDATE`, roeID).Scan(&roeIDCheck)
+	if errors.Is(err, sql.ErrNoRows) {
+		return redteam.Action{}, ErrRedNotFound
+	}
+	if err != nil {
+		return redteam.Action{}, err
+	}
+	var action redteam.Action
+	err = scanRedAction(tx.QueryRow(`SELECT `+redActionCols+` FROM red_actions WHERE id=$1 AND roe_id=$2 FOR UPDATE`, actionID, roeID), &action)
+	if errors.Is(err, sql.ErrNoRows) {
+		return redteam.Action{}, ErrRedNotFound
+	}
+	if err != nil {
+		return redteam.Action{}, err
+	}
+	if action.State == redteam.StateDenied {
+		return redteam.Action{}, fmt.Errorf("%w: action is already denied", ErrRedConflict)
+	}
+	decisionReason := fmt.Sprintf("cancelled by %s: %s", actor, reason)
+	if action.ApprovalID != nil {
+		if _, err := tx.Exec(`UPDATE red_approvals SET revoked_at=$2, revoked_reason=$3 WHERE id=$1 AND revoked_at IS NULL`,
+			*action.ApprovalID, now, decisionReason); err != nil {
+			return redteam.Action{}, err
+		}
+	}
+	var updated redteam.Action
+	if err := scanRedAction(tx.QueryRow(`
+UPDATE red_actions SET state=$3, decision_code=$4, decision_reason=$5, updated_at=$6
+WHERE id=$1 AND roe_id=$2 RETURNING `+redActionCols,
+		actionID, roeID, string(redteam.StateDenied), redteam.CodeActionCancelled, decisionReason, now), &updated); err != nil {
+		return redteam.Action{}, err
+	}
+	if err := insertRedAuditTx(tx, roeID, actor, "action.cancelled", map[string]any{
+		"action_id": actionID, "previous_state": action.State, "reason": reason,
+	}); err != nil {
+		return redteam.Action{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return redteam.Action{}, err
+	}
+	return updated, nil
+}
+
+// RevokeRedApproval revokes one recorded approval and, when the action still
+// relied on it, denies that action with code approval_revoked in the same
+// transaction.
+func (d *DB) RevokeRedApproval(roeID, approvalID int64, actor, reason string, now time.Time) (redteam.Action, error) {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		return redteam.Action{}, &redteam.ValidationError{Field: "actor", Message: "is required"}
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return redteam.Action{}, &redteam.ValidationError{Field: "reason", Message: "is required"}
+	}
+	tx, err := d.Begin()
+	if err != nil {
+		return redteam.Action{}, err
+	}
+	defer tx.Rollback()
+	var roeIDCheck int64
+	err = tx.QueryRow(`SELECT id FROM red_roe WHERE id=$1 FOR UPDATE`, roeID).Scan(&roeIDCheck)
+	if errors.Is(err, sql.ErrNoRows) {
+		return redteam.Action{}, ErrRedNotFound
+	}
+	if err != nil {
+		return redteam.Action{}, err
+	}
+	var actionID int64
+	var revokedAt sql.NullTime
+	err = tx.QueryRow(`SELECT action_id, revoked_at FROM red_approvals WHERE id=$1 AND roe_id=$2 FOR UPDATE`, approvalID, roeID).
+		Scan(&actionID, &revokedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return redteam.Action{}, ErrRedNotFound
+	}
+	if err != nil {
+		return redteam.Action{}, err
+	}
+	if revokedAt.Valid {
+		return redteam.Action{}, fmt.Errorf("%w: approval is already revoked", ErrRedConflict)
+	}
+	decisionReason := fmt.Sprintf("approval revoked by %s: %s", actor, reason)
+	if _, err := tx.Exec(`UPDATE red_approvals SET revoked_at=$2, revoked_reason=$3 WHERE id=$1`, approvalID, now, decisionReason); err != nil {
+		return redteam.Action{}, err
+	}
+	var action redteam.Action
+	err = scanRedAction(tx.QueryRow(`SELECT `+redActionCols+` FROM red_actions WHERE id=$1 AND roe_id=$2 FOR UPDATE`, actionID, roeID), &action)
+	if errors.Is(err, sql.ErrNoRows) {
+		return redteam.Action{}, ErrRedNotFound
+	}
+	if err != nil {
+		return redteam.Action{}, err
+	}
+	updated := action
+	if action.State != redteam.StateDenied {
+		if err := scanRedAction(tx.QueryRow(`
+UPDATE red_actions SET state=$3, decision_code=$4, decision_reason=$5, updated_at=$6
+WHERE id=$1 AND roe_id=$2 RETURNING `+redActionCols,
+			actionID, roeID, string(redteam.StateDenied), redteam.CodeApprovalRevoked, decisionReason, now), &updated); err != nil {
+			return redteam.Action{}, err
+		}
+	}
+	if err := insertRedAuditTx(tx, roeID, actor, "approval.revoked", map[string]any{
+		"approval_id": approvalID, "action_id": actionID, "reason": reason,
+	}); err != nil {
+		return redteam.Action{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return redteam.Action{}, err
+	}
+	return updated, nil
+}
+
 // ListRedActions returns the actions of one RoE, oldest first.
 func (d *DB) ListRedActions(roeID int64) ([]redteam.Action, error) {
 	rows, err := d.Query(`SELECT `+redActionCols+` FROM red_actions WHERE roe_id=$1 ORDER BY id`, roeID)

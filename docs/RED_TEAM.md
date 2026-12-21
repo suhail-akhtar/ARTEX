@@ -107,13 +107,21 @@ accepted when `lab=true` and still requires R2/R3 approvals in this phase.
   and a TTL of 1 s–24 h (default 1 h), and cannot expire after the RoE window.
   Approving an action re-runs `Evaluate` with the approval; if the kill switch is
   engaged or the window has closed, the approval is refused with 409.
+- **Cancel** (`POST .../actions/{actionID}/cancel`, reason required) stops an
+  action that is awaiting approval or already approved; any approval recorded
+  for it is revoked in the same transaction and the action becomes `denied` with
+  decision code `action_cancelled`. Denied actions cannot be cancelled again.
+- **Revoke approval** (`POST .../approvals/{approvalID}/revoke`, reason
+  required) revokes one recorded approval; an action still relying on it becomes
+  `denied` with decision code `approval_revoked`.
 - **Kill switch** (`engaged=true`) immediately makes the policy deny every new
   action with `kill_switch`. Engaging requires a reason.
 - **Revocation** is one-way: a revoked RoE can never be activated again; a new
   acknowledged RoE must be created.
 - **Audit** records `roe.created`, `roe.activated`, `roe.revoked`,
-  `action.proposed`, `action.approved`, `kill_switch.engaged` and
-  `kill_switch.released` with actor, timestamp and detail, newest first.
+  `action.proposed`, `action.approved`, `action.cancelled`, `approval.revoked`,
+  `kill_switch.engaged` and `kill_switch.released` with actor, timestamp and
+  detail, newest first.
 
 ## HTTP API
 
@@ -133,6 +141,8 @@ All routes require a valid session (`Authorization: Bearer <token>`).
 | `GET /api/red/roe/{id}/actions` | — | `{items: Action[]}` |
 | `POST /api/red/roe/{id}/actions` | `{target, risk, technique, description?, hop?, cleanup_plan?, cleanup_expires_at?}` | 200 `Action` (state `approved`/`awaiting_approval`/`denied` with decision) |
 | `POST /api/red/roe/{id}/actions/{actionID}/approve` | `{reason, ttl_seconds}` | 200 approved `Action`; 409 if not awaiting approval or policy refuses |
+| `POST /api/red/roe/{id}/actions/{actionID}/cancel` | `{reason}` | 200 denied `Action` (`action_cancelled`); 409 if already denied |
+| `POST /api/red/roe/{id}/approvals/{approvalID}/revoke` | `{reason}` | 200 denied `Action` (`approval_revoked`) or unchanged denied action; 409 if approval already revoked |
 | `GET /api/red/roe/{id}/audit?limit=100` | — | `{items: AuditEntry[]}` (limit 1–500) |
 
 Example (`ARTEX_TOKEN` is your panel session token):
@@ -164,10 +174,33 @@ acknowledging operator), `POST /api/red/roe/{id}/actions` to propose actions, an
   persistence, credential access or collection code runs. An `approved` action is
   only a recorded authorization for a future, separately reviewed execution
   layer and an isolated lab range.
-- No UI yet; the module is API-first. A console surface can be added later behind
-  the same `ARTEX_RED_TEAM` switch.
-- No workflow for revoking an individual approval yet (RoE revocation and the
-  kill switch stop new decisions immediately).
+- No workflow for editing an existing RoE in place: revoke it and create a new
+  acknowledged RoE instead.
+- No mock-mode handlers for the console page yet; with `NEXT_PUBLIC_MOCK=1` it
+  shows the disabled card.
+
+## Console page (`/system/red`)
+
+The authenticated **Red team** page (Configure group in the sidebar) is the
+operator surface for the module, shown only when `/api/red/status` reports it
+enabled:
+
+- **Disabled / invalid configuration:** a card explains that `ARTEX_RED_TEAM`
+  is off, shows how to enable it and never calls the other `/api/red/*` routes.
+- **Rules of engagement:** list, create-draft form (scope and exclusions as
+  `kind:value` lines, allowed risk classes, autonomy, optional window, host/hop
+  limits, lab switch), and detail with Activate, Revoke and kill-switch controls.
+- **Actions:** propose an action and see the returned policy decision; approve
+  (with a TTL), cancel, and revoke an approval, each asking for a required
+  reason through an in-page dialog.
+- **Audit:** the RoE's audit log, refreshed after every change.
+- Every user-visible string is translated in the eight locale dictionaries. A
+  banner states that the page records authorizations only and executes nothing.
+
+The page lives in `web/src/app/(main)/system/red/` and uses the shared pure
+helpers and client methods in `web/src/lib/red-team.ts` and `web/src/lib/api.ts`
+(`api.redTeam`). Its pure helper tests run with `npm run test:red` (also wired
+into CI).
 
 ## Tests
 

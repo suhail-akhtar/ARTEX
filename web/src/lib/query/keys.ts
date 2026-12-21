@@ -31,4 +31,10 @@ export const queryKeys = {
   skillUsage: (name: string, limit: number) => ["skillUsage", name, limit] as const,
   readSkillFile: (name: string, file: string) => ["readSkillFile", name, file] as const,
   taskJepa: (taskId: string) => ["taskJepa", taskId] as const,
+  // Author: Suhail Akhtar - Enhancement: ARTEX Red console query keys.
+  redStatus: () => ["redStatus"] as const,
+  redRoes: () => ["redRoes"] as const,
+  redRoe: (id: number) => ["redRoe", id] as const,
+  redActions: (id: number) => ["redActions", id] as const,
+  redAudit: (id: number) => ["redAudit", id] as const,
 };

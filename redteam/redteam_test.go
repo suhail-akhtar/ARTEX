@@ -107,6 +107,17 @@ func TestNormalizeTarget(t *testing.T) {
 		{"hyphen edges", false, Target{TargetDomain, "-bad.example.com"}},
 		{"underscore domain", false, Target{TargetDomain, "bad_host.example.com"}},
 		{"ip as domain", false, Target{TargetDomain, "198.51.100.1"}},
+		{"trailing dot ip as domain", false, Target{TargetDomain, "127.0.0.1."}},
+		{"trailing dot metadata as domain", false, Target{TargetDomain, "169.254.169.254."}},
+		{"short ipv4 as domain", false, Target{TargetDomain, "127.1"}},
+		{"leading zero ipv4 as domain", false, Target{TargetDomain, "0177.0.0.1"}},
+		{"decimal ipv4 as domain", false, Target{TargetDomain, "2130706433"}},
+		{"hex dotted ipv4 as domain", false, Target{TargetDomain, "0x7f.0.0.1"}},
+		{"decimal link local as domain", false, Target{TargetDomain, "169.16689662"}},
+		{"hex integer host as domain", false, Target{TargetDomain, "0x7f000001"}},
+		{"mixed hex ipv4 as domain", false, Target{TargetDomain, "127.0x1"}},
+		{"numeric tld as domain", false, Target{TargetDomain, "example.123"}},
+		{"short ipv4 as domain even in lab", true, Target{TargetDomain, "127.1"}},
 		{"single label without lab", false, Target{TargetDomain, "intranet"}},
 		{"non-ascii domain", false, Target{TargetDomain, "bücher.example.com"}},
 		{"ip loopback", false, Target{TargetIP, "127.0.0.1"}},
@@ -256,6 +267,14 @@ func TestNormalizeActionRequest(t *testing.T) {
 	bad := []ActionRequest{
 		{Target: "https://lab.example.test", Risk: RiskR0, Technique: "T1046"},
 		{Target: "127.0.0.1", Risk: RiskR0, Technique: "T1046"},
+		{Target: "127.0.0.1.", Risk: RiskR0, Technique: "T1046"},
+		{Target: "127.1", Risk: RiskR0, Technique: "T1046"},
+		{Target: "0177.0.0.1", Risk: RiskR0, Technique: "T1046"},
+		{Target: "2130706433", Risk: RiskR0, Technique: "T1046"},
+		{Target: "0x7f.0.0.1", Risk: RiskR0, Technique: "T1046"},
+		{Target: "169.16689662", Risk: RiskR0, Technique: "T1046"},
+		{Target: "169.254.169.254.", Risk: RiskR0, Technique: "T1046"},
+		{Target: "0x7f000001", Risk: RiskR0, Technique: "T1046"},
 		{Target: "lab.example.test", Risk: "R9", Technique: "T1046"},
 		{Target: "lab.example.test", Risk: RiskR0, Technique: "nuclei"},
 		{Target: "lab.example.test", Risk: RiskR0, Technique: "T104"},
@@ -311,6 +330,32 @@ func TestPermitsHost(t *testing.T) {
 	}
 	if !roe.PermitsHost("198.51.100.33") {
 		t.Error("CIDR target was affected by the IP exclusion")
+	}
+}
+
+func TestNumericAndLegacyIPHostsAreNeverPermitted(t *testing.T) {
+	roe := testRoE()
+	// Even if a raw RoE carried such a domain entry (bypassing validation), a
+	// legacy/numeric IP spelling must never match or be evaluated as allowed.
+	roe.Targets = append(roe.Targets,
+		Target{Kind: TargetDomain, Value: "127.1"},
+		Target{Kind: TargetDomain, Value: "169.16689662"},
+	)
+	hosts := []string{
+		"127.0.0.1", "127.0.0.1.", "127.1", "0177.0.0.1", "2130706433",
+		"0x7f.0.0.1", "0x7f000001", "169.16689662", "169.254.169.254.", "localhost.",
+	}
+	for _, host := range hosts {
+		if roe.PermitsHost(host) {
+			t.Errorf("PermitsHost(%q) = true, want false", host)
+		}
+		req := ActionRequest{Target: host, Risk: RiskR0, Technique: "T1046"}
+		if d := Evaluate(roe, req, nil, testNow()); d.Outcome != OutcomeDeny {
+			t.Errorf("Evaluate(%q) = %+v, want deny", host, d)
+		}
+	}
+	if !roe.PermitsHost("dc01.lab.example.test") {
+		t.Error("legitimate lab subdomain no longer permitted")
 	}
 }
 

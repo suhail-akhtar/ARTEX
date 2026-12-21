@@ -342,14 +342,11 @@ func NormalizeTarget(lab bool, t Target) (Target, error) {
 	}
 	switch kind {
 	case TargetDomain:
-		if _, err := netip.ParseAddr(value); err == nil {
-			return Target{}, fmt.Errorf("domain target must not be an IP literal")
-		}
 		if strings.ContainsAny(value, "*:/\t\r\n ") {
 			return Target{}, fmt.Errorf("domain target must be a plain hostname (no wildcard, scheme, port or space)")
 		}
 		d := strings.ToLower(strings.TrimSuffix(value, "."))
-		if err := validHostname(d, lab); err != nil {
+		if err := validateDomainTarget(d, lab); err != nil {
 			return Target{}, err
 		}
 		return Target{Kind: TargetDomain, Value: d}, nil
@@ -514,10 +511,91 @@ func canonicalHost(raw string) (string, error) {
 		return "", fmt.Errorf("invalid host %q", raw)
 	}
 	h = strings.ToLower(strings.TrimSuffix(h, "."))
-	if err := validHostname(h, true); err != nil {
+	if err := validateDomainTarget(h, true); err != nil {
 		return "", err
 	}
 	return h, nil
+}
+
+// validateDomainTarget rejects anything that is or could resolve as an IP
+// literal before checking hostname syntax. Besides strict IP literals it
+// refuses legacy IPv4 spellings and numeric host forms (127.1, 0177.0.0.1,
+// 2130706433, 0x7f.0.0.1, 169.16689662, 0x7f000001) and trailing-dot IPs,
+// which some resolvers treat as loopback or link-local/metadata addresses.
+func validateDomainTarget(h string, allowSingle bool) error {
+	if h == "" {
+		return fmt.Errorf("invalid hostname")
+	}
+	if _, err := netip.ParseAddr(h); err == nil {
+		return fmt.Errorf("domain target must not be an IP literal")
+	}
+	if isLegacyIPHost(h) {
+		return fmt.Errorf("domain target must not be an IP literal or numeric host form")
+	}
+	return validHostname(h, allowSingle)
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isHexDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// numericLabel reports whether a hostname label is a decimal or 0x-hex
+// number, the tokens legacy IPv4 parsers accept.
+func numericLabel(label string) bool {
+	if allDigits(label) {
+		return true
+	}
+	return strings.HasPrefix(label, "0x") && len(label) > 2 && isHexDigits(label[2:])
+}
+
+func isLegacyIPHost(h string) bool {
+	labels := strings.Split(h, ".")
+	if len(labels) == 0 {
+		return false
+	}
+	// A numeric final label is how legacy IPv4 forms end (127.1,
+	// 0177.0.0.1, 169.16689662, 0x7f.0.0.1) and is never a usable public TLD.
+	if allDigits(labels[len(labels)-1]) {
+		return true
+	}
+	if len(labels) == 1 && numericLabel(labels[0]) {
+		return true
+	}
+	if len(labels) <= 4 {
+		allNumeric := true
+		for _, label := range labels {
+			if !numericLabel(label) {
+				allNumeric = false
+				break
+			}
+		}
+		if allNumeric {
+			return true
+		}
+	}
+	return false
 }
 
 func validHostname(h string, allowSingle bool) error {

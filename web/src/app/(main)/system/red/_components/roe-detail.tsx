@@ -1,6 +1,7 @@
 "use client";
 
 // Author: Suhail Akhtar
+// Fix: wrap long engagement names and authorization references on narrow screens.
 // Enhancement: one rules of engagement: header with activate / revoke / kill switch,
 // scope summary, its actions and its audit log. Every mutation refreshes the RoE,
 // the list, the actions and the audit log, and every failure is shown.
@@ -170,16 +171,16 @@ export function RoeDetail({ summary }: { summary: RedRoE }) {
       <Card>
         <CardContent className="grid gap-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="grid min-w-0 gap-1.5">
+            <div className="grid min-w-0 max-w-full grid-cols-1 gap-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="min-w-0 truncate font-semibold text-lg tracking-tight" title={roe.name}>
+                <h2 className="wrap-anywhere min-w-0 font-semibold text-lg tracking-tight" title={roe.name}>
                   {roe.name}
                 </h2>
                 <ToneBadge tone={roeStatusTone(roe.status)}>{roeStatusLabel(roe.status)}</ToneBadge>
                 {roe.lab ? <Badge variant="info">{t("Lab")}</Badge> : <Badge variant="outline">{t("Not a lab")}</Badge>}
                 <Badge variant="outline">{autonomyLabel(roe.autonomy)}</Badge>
               </div>
-              <p className="text-muted-foreground text-sm">
+              <p className="wrap-anywhere text-muted-foreground text-sm">
                 {t("Authorization")}: <span className="font-mono text-foreground text-xs">{roe.authorization_ref}</span>
                 <span className="px-1.5">·</span>#{roe.id}
               </p>

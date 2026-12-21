@@ -1,7 +1,7 @@
 "use client";
 
 // Author: Suhail Akhtar
-// Enhancement: the selectable list of rules of engagement in the Red team console.
+// Fix: keep long engagement names and status badges within the list column.
 
 import { OctagonAlertIcon, PlusIcon } from "lucide-react";
 
@@ -29,10 +29,10 @@ export function RoeList({
 }) {
   const items = newestFirst(roes);
   return (
-    <section aria-label={t("Rules of engagement")} className="grid content-start gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="font-semibold text-sm">{t("Rules of engagement")}</h2>
-        <Button size="sm" variant={creating ? "secondary" : "outline"} onClick={onNew}>
+    <section aria-label={t("Rules of engagement")} className="grid min-w-0 content-start gap-2">
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <h2 className="min-w-0 truncate font-semibold text-sm">{t("Rules of engagement")}</h2>
+        <Button size="sm" variant={creating ? "secondary" : "outline"} className="shrink-0" onClick={onNew}>
           <PlusIcon /> {t("New draft")}
         </Button>
       </div>
@@ -41,17 +41,17 @@ export function RoeList({
           {t("None yet. Create a draft to record what is authorized.")}
         </p>
       ) : (
-        <ul className="grid gap-1.5">
+        <ul className="grid min-w-0 gap-1.5">
           {items.map((roe) => {
             const selected = !creating && roe.id === selectedId;
             return (
-              <li key={roe.id}>
+              <li key={roe.id} className="min-w-0">
                 <button
                   type="button"
                   onClick={() => onSelect(roe.id)}
                   aria-current={selected ? "true" : undefined}
                   className={cn(
-                    "grid w-full gap-1 rounded-lg border p-2.5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
+                    "grid w-full min-w-0 grid-cols-1 gap-1 rounded-lg border p-2.5 text-left text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
                     selected && "border-ring bg-muted",
                   )}
                 >

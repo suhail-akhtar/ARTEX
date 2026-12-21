@@ -3522,5 +3522,10 @@
   "Line {line}: expected key=value, got “{text}”.": "第 {line} 行：应为 key=value，得到“{text}”。",
   "Line {line}: “{text}” does not start with a valid parameter name.": "第 {line} 行：“{text}”未以有效的参数名开头。",
   "Line {line}: parameter “{text}” is set twice.": "第 {line} 行：参数“{text}”被设置了两次。",
-  "Line {line}: value in “{text}” is too long or there are too many parameters.": "第 {line} 行：“{text}”中的值过长或参数过多。"
+  "Line {line}: value in “{text}” is too long or there are too many parameters.": "第 {line} 行：“{text}”中的值过长或参数过多。",
+  "Could not load task {id}: {error}": "无法加载任务 {id}：{error}",
+  "Could not load the graph": "无法加载图谱",
+  "Could not load the graph: {error}": "无法加载图谱：{error}",
+  "Could not load findings": "无法加载发现",
+  "Could not load findings: {error}": "无法加载发现：{error}"
 }

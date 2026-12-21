@@ -3522,5 +3522,10 @@
   "Line {line}: expected key=value, got “{text}”.": "Linha {line}: esperado key=value, recebido “{text}”.",
   "Line {line}: “{text}” does not start with a valid parameter name.": "Linha {line}: “{text}” não começa com um nome de parâmetro válido.",
   "Line {line}: parameter “{text}” is set twice.": "Linha {line}: o parâmetro “{text}” foi definido duas vezes.",
-  "Line {line}: value in “{text}” is too long or there are too many parameters.": "Linha {line}: o valor em “{text}” é muito longo ou há parâmetros demais."
+  "Line {line}: value in “{text}” is too long or there are too many parameters.": "Linha {line}: o valor em “{text}” é muito longo ou há parâmetros demais.",
+  "Could not load task {id}: {error}": "Não foi possível carregar a tarefa {id}: {error}",
+  "Could not load the graph": "Não foi possível carregar o grafo",
+  "Could not load the graph: {error}": "Não foi possível carregar o grafo: {error}",
+  "Could not load findings": "Não foi possível carregar os achados",
+  "Could not load findings: {error}": "Não foi possível carregar os achados: {error}"
 }

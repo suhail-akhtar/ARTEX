@@ -28,6 +28,7 @@ func (f *execCountingDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // not share the task workspace. The command must not reach Docker (whose OCI
 // chdir error names no cause), and the result must say what to fix.
 func TestDockerExecReportsAWorkspaceTheRunnerDoesNotShare(t *testing.T) {
+	skipIfNotLinux(t)
 	f := &execCountingDocker{}
 	b := newCountingBackend(t, f)
 	ctx := context.Background()

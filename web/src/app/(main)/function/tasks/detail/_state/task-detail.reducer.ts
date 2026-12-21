@@ -15,6 +15,13 @@ export type TaskDetailTask = {
   paused: boolean;
   /** True once the first load settled (success or failure). */
   loaded: boolean;
+  /**
+   * Author: Suhail Akhtar — enhancement: a load failure that is not a 404.
+   * `"notfound"` means the task is gone (404); a non-empty message means the
+   * request failed (network/5xx) so the UI can offer Retry instead of claiming
+   * the task was deleted. Cleared on the next successful load.
+   */
+  loadError?: "notfound" | string | null;
 };
 
 /** Requests in flight, used to disable their buttons. */

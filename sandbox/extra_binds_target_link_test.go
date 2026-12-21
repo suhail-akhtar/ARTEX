@@ -9,6 +9,7 @@ import (
 // Tasks are set up concurrently, and each setup resolves the host roots the
 // extra bind policy refuses. Run under the race detector.
 func TestBuildExtraBindPolicyConcurrentTasks(t *testing.T) {
+	skipIfNotLinux(t)
 	b := newExtraBindsBackend(t, DockerConfig{
 		WorkspaceRoot: "/app/data/tasks",
 		AuditRoot:     "/app/data/egress-audit",

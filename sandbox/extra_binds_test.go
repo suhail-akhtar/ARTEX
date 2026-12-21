@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -32,6 +33,21 @@ func skipIfUnderRefused(t *testing.T, p string) {
 	t.Helper()
 	if r, ok := pathOverlaps(filepath.Clean(p), staticRefusedHostRoots); ok {
 		t.Skipf("temp dir %q overlaps refused root %s; skipping", p, r)
+	}
+}
+
+// skipIfNotLinux guards tests that model the Linux worker container: they build
+// Docker bind strings ("HOST:CONTAINER:ro"), assert POSIX mode bits and absolute
+// container paths like /mnt/extra and /workspace. The sandbox only ever runs
+// inside a Linux container (even under Docker Desktop); other OSes are dev hosts
+// where a Windows host path's drive-letter colon breaks the bind grammar and file
+// modes differ, so these checks cannot hold. Linux CI still runs every one.
+// Author: Suhail Akhtar — enhancement: make the sandbox suite pass on non-Linux
+// developer machines without weakening the Linux coverage.
+func skipIfNotLinux(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skipf("sandbox worker-container test is Linux-only; GOOS=%s is a dev host", runtime.GOOS)
 	}
 }
 
@@ -181,6 +197,7 @@ func TestUnsafeFileModeReason(t *testing.T) {
 }
 
 func TestExtraBindRealDirAllowed(t *testing.T) {
+	skipIfNotLinux(t)
 	root := t.TempDir()
 	skipIfUnderRefused(t, root)
 	kb := filepath.Join(root, "kb")
@@ -218,6 +235,7 @@ func TestExtraBindRealSocketRefused(t *testing.T) {
 }
 
 func TestExtraBindSymlinkWithinRootAllowed(t *testing.T) {
+	skipIfNotLinux(t)
 	root := t.TempDir()
 	skipIfUnderRefused(t, root)
 	target := filepath.Join(root, "real")
@@ -286,6 +304,7 @@ func TestExtraBindSymlinkIntoRefusedRootRefused(t *testing.T) {
 }
 
 func TestFilterExtraBindsMix(t *testing.T) {
+	skipIfNotLinux(t)
 	root := t.TempDir()
 	skipIfUnderRefused(t, root)
 	kb := filepath.Join(root, "kb")
@@ -318,6 +337,7 @@ func TestFilterExtraBindsEmptyUnset(t *testing.T) {
 // destination, failing the whole worker create. A trailing slash and an explicit :ro
 // on the duplicate still dedup, since the key is the cleaned destination.
 func TestFilterExtraBindsDuplicateContainerTarget(t *testing.T) {
+	skipIfNotLinux(t)
 	root := t.TempDir()
 	skipIfUnderRefused(t, root)
 	a := filepath.Join(root, "a")
@@ -353,6 +373,7 @@ func TestFilterExtraBindsDuplicateContainerTarget(t *testing.T) {
 // A directory source passes the top-level mode check, so a socket nested inside it is
 // caught only by the descendant walk (a read-only bind would not stop connect() on it).
 func TestExtraBindDirWithNestedSocketRefused(t *testing.T) {
+	skipIfNotLinux(t)
 	root := t.TempDir()
 	skipIfUnderRefused(t, root)
 	kb := filepath.Join(root, "kb")
@@ -379,6 +400,7 @@ func TestExtraBindDirWithNestedSocketRefused(t *testing.T) {
 // A directory of ordinary files and subdirs still mounts: the descendant walk must not
 // over-reject.
 func TestExtraBindDirWithRegularFilesAllowed(t *testing.T) {
+	skipIfNotLinux(t)
 	root := t.TempDir()
 	skipIfUnderRefused(t, root)
 	kb := filepath.Join(root, "kb")
@@ -427,6 +449,7 @@ func TestExtraBindResolvedColonRefused(t *testing.T) {
 // The fail-closed arm of the directory walk: a subtree the runner cannot read is
 // treated as unsafe, so the whole bind is refused rather than mounted blind.
 func TestExtraBindDirUnreadableSubtreeRefused(t *testing.T) {
+	skipIfNotLinux(t)
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses directory permissions, so the walk can read the subtree")
 	}
@@ -459,6 +482,7 @@ func TestExtraBindDirUnreadableSubtreeRefused(t *testing.T) {
 // host socket path -- neither trips the walk nor is dereferenced: the directory still
 // mounts.
 func TestExtraBindDirWithInternalSymlinkAllowed(t *testing.T) {
+	skipIfNotLinux(t)
 	root := t.TempDir()
 	skipIfUnderRefused(t, root)
 	kb := filepath.Join(root, "kb")

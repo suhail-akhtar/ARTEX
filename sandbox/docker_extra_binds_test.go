@@ -55,6 +55,7 @@ func pathInSlice(roots []string, p string) bool {
 }
 
 func TestResolveHostKeysRootDerivesFromWorkspace(t *testing.T) {
+	skipIfNotLinux(t)
 	// No key dir mounted into the runner. The host key path is derived from the
 	// discovered host workspace root by the in-container offset /app/data/tasks ->
 	// /app/keys, i.e. the keys/ sibling of the install dir.
@@ -71,6 +72,7 @@ func TestResolveHostKeysRootDerivesFromWorkspace(t *testing.T) {
 }
 
 func TestResolveHostKeysRootExplicitOverride(t *testing.T) {
+	skipIfNotLinux(t)
 	// An absolute ARTEX_HOST_KEYS_ROOT (surfaced as cfg.HostKeysRoot) wins without
 	// any Docker call.
 	b := newExtraBindsBackend(t, DockerConfig{
@@ -85,6 +87,7 @@ func TestResolveHostKeysRootExplicitOverride(t *testing.T) {
 }
 
 func TestResolveHostKeysRootUnknown(t *testing.T) {
+	skipIfNotLinux(t)
 	// Nothing to go on (no key mount, no discoverable host workspace root): the
 	// derivation must not invent an in-container path, so it returns "".
 	b := newExtraBindsBackend(t, DockerConfig{
@@ -113,6 +116,7 @@ func TestResolveHostKeysRootLegacyMount(t *testing.T) {
 }
 
 func TestBuildExtraBindPolicyIdentityAndRefused(t *testing.T) {
+	skipIfNotLinux(t)
 	t.Setenv(EnvWorkerExtraBindRoots, "/srv/kb,/data/vol,/srv/notmounted")
 	b := newExtraBindsBackend(t, DockerConfig{
 		WorkspaceRoot: "/app/data/tasks",
@@ -146,6 +150,7 @@ func TestBuildExtraBindPolicyIdentityAndRefused(t *testing.T) {
 }
 
 func TestBuildExtraBindPolicyRefusesSymlinkResolvedArtexDir(t *testing.T) {
+	skipIfNotLinux(t)
 	// When an ARTEX dir's host path is itself a symlink, refusedHostRoots must carry
 	// BOTH the lexical form and its EvalSymlinks-resolved target, so a resolved
 	// extra-bind source cannot slip past by reaching the dir through the symlink.
@@ -197,6 +202,7 @@ func extraBindsTestDirs(t *testing.T) (wsRoot, auditRoot, kbRoot, kb, realKB str
 }
 
 func TestWorkerExtraBindsAppendsResolvedReadOnly(t *testing.T) {
+	skipIfNotLinux(t)
 	wsRoot, auditRoot, kbRoot, kb, realKB := extraBindsTestDirs(t)
 	t.Setenv(EnvWorkerExtraBindRoots, kbRoot)
 	t.Setenv(EnvWorkerExtraBinds, kb+":/mnt/extra/kb")
@@ -314,6 +320,7 @@ func TestEnsureTaskWorkerBindsDefault(t *testing.T) {
 }
 
 func TestEnsureTaskAppendsExtraBinds(t *testing.T) {
+	skipIfNotLinux(t)
 	// Feature on: the worker gets the per-task workspace bind plus the resolved,
 	// read-only extra bind, in that order.
 	wsRoot, auditRoot, kbRoot, kb, realKB := extraBindsTestDirs(t)

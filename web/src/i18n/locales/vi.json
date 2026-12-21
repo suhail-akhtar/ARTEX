@@ -3522,5 +3522,10 @@
   "Line {line}: expected key=value, got “{text}”.": "Dòng {line}: cần key=value, nhận được “{text}”.",
   "Line {line}: “{text}” does not start with a valid parameter name.": "Dòng {line}: “{text}” không bắt đầu bằng tên tham số hợp lệ.",
   "Line {line}: parameter “{text}” is set twice.": "Dòng {line}: tham số “{text}” được đặt hai lần.",
-  "Line {line}: value in “{text}” is too long or there are too many parameters.": "Dòng {line}: giá trị trong “{text}” quá dài hoặc có quá nhiều tham số."
+  "Line {line}: value in “{text}” is too long or there are too many parameters.": "Dòng {line}: giá trị trong “{text}” quá dài hoặc có quá nhiều tham số.",
+  "Could not load task {id}: {error}": "Không thể tải tác vụ {id}: {error}",
+  "Could not load the graph": "Không thể tải đồ thị",
+  "Could not load the graph: {error}": "Không thể tải đồ thị: {error}",
+  "Could not load findings": "Không thể tải phát hiện",
+  "Could not load findings: {error}": "Không thể tải phát hiện: {error}"
 }

@@ -118,6 +118,12 @@ export default function FindingsPage() {
     dispatch({ type: "viewChanged", view: urlView as FindingView });
   }, [urlView]);
   const view = urlView as FindingView;
+  // Author: Suhail Akhtar — enhancement: a flat/asset-list load failure before
+  // the first successful load. The shared list slice has no error state, so a
+  // failed first load otherwise renders the table's "No matching findings."
+  // empty copy. This local flag lets the card show an error + Retry instead; it
+  // is cleared on load start and on success.
+  const [flatError, setFlatError] = React.useState<string | null>(null);
   const { filters, flat, asset, grouped, exportDialog, deepen, retest, expandedRow, reports, requests } = state;
   const { severity, status, reportState, verificationStatus, vulnclass, task, sort, search, query } = filters;
   const { page: flatPage, size: flatPageSize } = state.pagination;
@@ -312,6 +318,7 @@ export default function FindingsPage() {
     if (activeFilterFingerprint.current !== requestFilter) return;
     const request = ++flatRequest.current;
     dispatch({ type: "list/loadStarted" });
+    setFlatError(null);
     try {
       const result = await api.findingsPage({
         page: flatPage,
@@ -330,10 +337,14 @@ export default function FindingsPage() {
       if (request !== flatRequest.current || activeFilterFingerprint.current !== requestFilter) return;
       dispatch({ type: "list/loaded", items: result.items, total: result.total });
       dispatch({ type: "list/loadFinished" });
-    } catch {
+      setFlatError(null);
+    } catch (e) {
       if (request !== flatRequest.current || activeFilterFingerprint.current !== requestFilter) return;
-      // Polling keeps the last successful snapshot visible; a failed first load keeps showing the spinner.
+      // Polling keeps the last successful snapshot visible; a failed first load
+      // surfaces an error + Retry (flatError) rather than the empty-list copy.
       dispatch({ type: "list/loadFailed" });
+      if (!flatStateRef.current.loaded)
+        setFlatError((e as Error).message || t("Could not load findings"));
     }
   }, [
     activeAssetScope,
@@ -870,6 +881,15 @@ export default function FindingsPage() {
         {flat.loading && !flat.loaded ? (
           <div className="flex min-h-36 items-center justify-center">
             <Spinner />
+          </div>
+        ) : flatError && !flat.loaded ? (
+          <div className="flex min-h-36 flex-col items-center justify-center gap-3 px-6 text-center">
+            <p className="text-muted-foreground">
+              {t("Could not load findings: {error}", { error: flatError })}
+            </p>
+            <Button variant="outline" onClick={() => void loadFlat()}>
+              {t("Retry")}
+            </Button>
           </div>
         ) : (
           <>

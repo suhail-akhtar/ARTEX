@@ -314,6 +314,7 @@ func TestADBFilterDeniesUnsafeDeviceServices(t *testing.T) {
 }
 
 func TestADBFilterDeniesForwardAndHostWithoutSerial(t *testing.T) {
+	skipIfNotLinux(t)
 	srv, client, br := newFilterPair(t, "dev-1")
 	sendADB(t, client, "host:forward:tcp:27042;tcp:27042")
 	if st := readStatus(t, br); st != "FAIL" {

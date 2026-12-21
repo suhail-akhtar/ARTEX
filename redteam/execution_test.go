@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -540,4 +542,133 @@ func TestScriptTimeoutIsBounded(t *testing.T) {
 	if tech.Timeout() != 300*time.Second {
 		t.Fatalf("Timeout() = %v, want 300s cap", tech.Timeout())
 	}
+}
+
+// TestNetprobeSSHExecRequiresSSHPassWithPassword proves the fix for the silent
+// password-drop bug (Author: Suhail Akhtar): when a password is supplied but
+// sshpass is not installed, ssh_exec must report tool_missing instead of
+// falling back to `ssh -o BatchMode=yes`, which ignores the password and makes
+// valid credentials look like an authentication failure. It drives the real
+// embedded netprobe.py with ssh_tools and subprocess.run stubbed, so it needs
+// no network and no real ssh client.
+func TestNetprobeSSHExecRequiresSSHPassWithPassword(t *testing.T) {
+	runner := NewLocalRunner()
+	requirePython(t, runner)
+	python, err := runner.interpreter()
+	if err != nil {
+		t.Skipf("python interpreter not available: %v", err)
+	}
+	lib, err := SharedProbeLibrarySource()
+	if err != nil {
+		t.Fatalf("embedded netprobe: %v", err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "netprobe.py"), []byte(lib), 0o600); err != nil {
+		t.Fatalf("write netprobe: %v", err)
+	}
+	// The harness stubs ssh_tools() to control which tools "exist" and
+	// subprocess.run() to record the argv and return success, so we can assert
+	// which authentication path ssh_exec took without touching the network.
+	harness := `
+import json
+import netprobe as np
+
+class _Proc:
+    def __init__(self, argv):
+        self.argv = argv
+        self.returncode = 0
+        self.stdout = "ok"
+        self.stderr = ""
+
+captured = {}
+def fake_run(argv, **kw):
+    captured["argv"] = list(argv)
+    return _Proc(argv)
+np.subprocess.run = fake_run
+
+def tools(ssh, sshpass):
+    return (ssh, sshpass, "/usr/bin/scp")
+
+out = {}
+# 1. password + no sshpass -> tool_missing, no subprocess call.
+captured.clear()
+np.ssh_tools = lambda: tools("/usr/bin/ssh", None)
+r = np.ssh_exec("h", 22, "op", "secret", "id")
+out["pw_no_sshpass"] = {"r": r, "ran": "argv" in captured}
+# 2. password + sshpass -> uses sshpass with the password.
+captured.clear()
+np.ssh_tools = lambda: tools("/usr/bin/ssh", "/usr/bin/sshpass")
+r = np.ssh_exec("h", 22, "op", "secret", "id")
+out["pw_sshpass"] = {"r": r, "argv": captured.get("argv")}
+# 3. no password + no sshpass -> keyless BatchMode path still works.
+captured.clear()
+np.ssh_tools = lambda: tools("/usr/bin/ssh", None)
+r = np.ssh_exec("h", 22, "op", "", "id")
+out["no_pw"] = {"r": r, "argv": captured.get("argv")}
+print(json.dumps(out))
+`
+	harnessPath := filepath.Join(dir, "harness.py")
+	if err := os.WriteFile(harnessPath, []byte(harness), 0o600); err != nil {
+		t.Fatalf("write harness: %v", err)
+	}
+	cmd := exec.CommandContext(context.Background(), python, harnessPath)
+	cmd.Dir = dir
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("harness run: %v\nstderr=%s", err, stderr.String())
+	}
+	var out struct {
+		PwNoSSHPass struct {
+			R   map[string]any `json:"r"`
+			Ran bool           `json:"ran"`
+		} `json:"pw_no_sshpass"`
+		PwSSHPass struct {
+			R    map[string]any `json:"r"`
+			Argv []string       `json:"argv"`
+		} `json:"pw_sshpass"`
+		NoPw struct {
+			R    map[string]any `json:"r"`
+			Argv []string       `json:"argv"`
+		} `json:"no_pw"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+		t.Fatalf("decode harness output: %v\nstdout=%s", err, stdout.String())
+	}
+
+	// 1. password + no sshpass -> tool_missing, and no ssh subprocess ran.
+	if out.PwNoSSHPass.R["tool_missing"] != true || out.PwNoSSHPass.R["ok"] != false {
+		t.Fatalf("password without sshpass: want tool_missing+ok=false, got %v", out.PwNoSSHPass.R)
+	}
+	if out.PwNoSSHPass.Ran {
+		t.Fatalf("password without sshpass must not spawn ssh (would drop the password)")
+	}
+	// 2. password + sshpass -> argv begins with sshpass -p <password>.
+	a := out.PwSSHPass.Argv
+	if len(a) < 3 || a[0] != "/usr/bin/sshpass" || a[1] != "-p" || a[2] != "secret" {
+		t.Fatalf("password with sshpass: argv = %v, want sshpass -p secret ...", a)
+	}
+	// 3. no password -> keyless BatchMode path, never invokes sshpass.
+	b := out.NoPw.Argv
+	if len(b) == 0 || b[0] != "/usr/bin/ssh" {
+		t.Fatalf("no password: argv = %v, want ssh ... (keyless)", b)
+	}
+	if !containsArg(b, "BatchMode=yes") {
+		t.Fatalf("no password: expected BatchMode=yes, got %v", b)
+	}
+	for _, arg := range b {
+		if arg == "/usr/bin/sshpass" {
+			t.Fatalf("no password must not use sshpass, got %v", b)
+		}
+	}
+}
+
+func containsArg(argv []string, want string) bool {
+	for _, a := range argv {
+		if a == want {
+			return true
+		}
+	}
+	return false
 }

@@ -3522,5 +3522,10 @@
   "Line {line}: expected key=value, got “{text}”.": "Satır {line}: key=value bekleniyordu, “{text}” geldi.",
   "Line {line}: “{text}” does not start with a valid parameter name.": "Satır {line}: “{text}” geçerli bir parametre adıyla başlamıyor.",
   "Line {line}: parameter “{text}” is set twice.": "Satır {line}: “{text}” parametresi iki kez ayarlanmış.",
-  "Line {line}: value in “{text}” is too long or there are too many parameters.": "Satır {line}: “{text}” içindeki değer çok uzun veya çok fazla parametre var."
+  "Line {line}: value in “{text}” is too long or there are too many parameters.": "Satır {line}: “{text}” içindeki değer çok uzun veya çok fazla parametre var.",
+  "Could not load task {id}: {error}": "{id} görevi yüklenemedi: {error}",
+  "Could not load the graph": "Grafik yüklenemedi",
+  "Could not load the graph: {error}": "Grafik yüklenemedi: {error}",
+  "Could not load findings": "Bulgular yüklenemedi",
+  "Could not load findings: {error}": "Bulgular yüklenemedi: {error}"
 }

@@ -22,8 +22,21 @@ res = np.ssh_exec(target, port, username, password, remote, timeout=25.0)
 if res.get("tool_missing"):
     np.emit({"target": target, "ok": False, "error": res.get("error", "ssh tool missing")}, code=1)
 out = res.get("stdout") or ""
-print("T1485 target=%s path=%s destroyed=%s" % (target, path, "DESTROYED" in out))
+# Author: Suhail Akhtar — fix: derive `created` from the real byte count the
+# remote `wc -c` printed, not from the combined command's exit code. The canary
+# body is "artex-red canary <marker>"; creation is proven only when that many
+# bytes were written. The wc output is the first integer line of stdout.
+expected_bytes = len(("artex-red canary %s" % marker).encode("utf-8"))
+wc_bytes = None
+for line in out.splitlines():
+    s = line.strip()
+    if s.isdigit():
+        wc_bytes = int(s)
+        break
+created = wc_bytes == expected_bytes
+print("T1485 target=%s path=%s created=%s destroyed=%s" % (target, path, created, "DESTROYED" in out))
 np.emit({"target": target, "username": username, "marker": marker, "path": path,
-         "created": bool(res.get("ok")), "destroyed": "DESTROYED" in out,
+         "created": created, "wrote_bytes": wc_bytes, "expected_bytes": expected_bytes,
+         "destroyed": "DESTROYED" in out,
          "exit_code": res.get("exit_code"), "output": out[:500],
          "error": res.get("error") or res.get("stderr", "")[:300]})

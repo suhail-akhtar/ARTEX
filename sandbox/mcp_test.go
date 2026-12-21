@@ -21,6 +21,7 @@ import (
 )
 
 func TestMCPProfilesAreAdministratorConfiguration(t *testing.T) {
+	skipIfNotLinux(t)
 	for _, raw := range []string{
 		`{"rea":{"image":"tools:local","command":"/usr/bin/rea","memory_mib":4096}}`,
 		`{"rea":{"image":"tools:local","command":"rea","memory_mib":4096}}`,

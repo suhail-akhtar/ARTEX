@@ -3522,5 +3522,10 @@
   "Line {line}: expected key=value, got “{text}”.": "第 {line} 行：應為 key=value，得到「{text}」。",
   "Line {line}: “{text}” does not start with a valid parameter name.": "第 {line} 行：「{text}」未以有效的參數名稱開頭。",
   "Line {line}: parameter “{text}” is set twice.": "第 {line} 行：參數「{text}」被設定了兩次。",
-  "Line {line}: value in “{text}” is too long or there are too many parameters.": "第 {line} 行：「{text}」中的值過長或參數過多。"
+  "Line {line}: value in “{text}” is too long or there are too many parameters.": "第 {line} 行：「{text}」中的值過長或參數過多。",
+  "Could not load task {id}: {error}": "無法載入任務 {id}：{error}",
+  "Could not load the graph": "無法載入圖譜",
+  "Could not load the graph: {error}": "無法載入圖譜：{error}",
+  "Could not load findings": "無法載入發現",
+  "Could not load findings: {error}": "無法載入發現：{error}"
 }

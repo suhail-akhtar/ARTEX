@@ -362,7 +362,25 @@ func trimIncompleteArchiveTail(root *os.Root, name string, f *os.File, opened os
 		}
 		end = start
 	}
-	if err := f.Truncate(safe); err != nil {
+	// Author: Suhail Akhtar — bug fix: truncate through a dedicated O_WRONLY
+	// handle, not the append handle `f`. Windows refuses Truncate on a handle
+	// opened with O_APPEND ("Access is denied"), so TestOpenArchiveTruncates…
+	// failed there; POSIX allows it but the standalone handle is portable and
+	// equivalent (same file, verified by os.SameFile below). The append handle
+	// `f` keeps writing at end-of-file afterwards.
+	tf, err := root.OpenFile(name, os.O_WRONLY, 0)
+	if err != nil {
+		return 0, err
+	}
+	defer tf.Close()
+	tinfo, err := tf.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if !os.SameFile(opened, tinfo) {
+		return 0, fmt.Errorf("jepa: %s changed before its tail was trimmed", name)
+	}
+	if err := tf.Truncate(safe); err != nil {
 		return 0, err
 	}
 	return safe, nil

@@ -333,6 +333,7 @@ func TestValidateCaptureAcceptsOnlyCACertificates(t *testing.T) {
 }
 
 func TestWriteCaptureCA(t *testing.T) {
+	skipIfNotLinux(t)
 	f := &captureDocker{}
 	b, au := newCaptureBackend(t, f, "artex:8788")
 	ca, _ := testCert(t, true)
@@ -380,6 +381,7 @@ func TestDockerCaptureTokenChangeRecreatesProxy(t *testing.T) {
 // is on its never-list: on a network that is not internal, or whose subnet is
 // not known, the worker could be given a scope that reaches the panel.
 func TestDockerCaptureRefusesOpenOrUnlistedCaptureNet(t *testing.T) {
+	skipIfNotLinux(t)
 	for name, f := range map[string]*captureDocker{
 		"not internal": {openCaptureNet: true},
 		"no subnet":    {noCaptureSubnet: true},

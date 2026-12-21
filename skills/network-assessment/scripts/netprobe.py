@@ -699,7 +699,16 @@ def ssh_exec(host, port, username, password, command, timeout=25.0):
     # the destination so nothing after it can be taken as an option.
     if command.lstrip().startswith("-"):
         return {"ok": False, "error": "invalid command (must not start with -)"}
-    if sshpass:
+    # Author: Suhail Akhtar — bug fix: when a password is supplied, password
+    # authentication needs sshpass. Without it the old code silently fell back
+    # to `ssh -o BatchMode=yes`, which ignores the password and fails with
+    # "Permission denied" — reporting valid credentials as an auth failure
+    # across every password technique. Surface tool_missing instead (matching
+    # scp_copy), and only take the keyless BatchMode path when no password is
+    # given.
+    if password:
+        if not sshpass:
+            return {"ok": False, "error": "sshpass not installed", "tool_missing": True}
         args = [sshpass, "-p", password, ssh] + _SSH_OPTS
     else:
         args = [ssh] + ["-o", "BatchMode=yes"] + _SSH_OPTS

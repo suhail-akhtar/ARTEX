@@ -3522,5 +3522,10 @@
   "Line {line}: expected key=value, got “{text}”.": "Baris {line}: diharapkan key=value, didapat “{text}”.",
   "Line {line}: “{text}” does not start with a valid parameter name.": "Baris {line}: “{text}” tidak diawali nama parameter yang valid.",
   "Line {line}: parameter “{text}” is set twice.": "Baris {line}: parameter “{text}” diatur dua kali.",
-  "Line {line}: value in “{text}” is too long or there are too many parameters.": "Baris {line}: nilai dalam “{text}” terlalu panjang atau terlalu banyak parameter."
+  "Line {line}: value in “{text}” is too long or there are too many parameters.": "Baris {line}: nilai dalam “{text}” terlalu panjang atau terlalu banyak parameter.",
+  "Could not load task {id}: {error}": "Tidak dapat memuat tugas {id}: {error}",
+  "Could not load the graph": "Tidak dapat memuat grafik",
+  "Could not load the graph: {error}": "Tidak dapat memuat grafik: {error}",
+  "Could not load findings": "Tidak dapat memuat temuan",
+  "Could not load findings: {error}": "Tidak dapat memuat temuan: {error}"
 }

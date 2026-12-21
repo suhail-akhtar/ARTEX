@@ -498,6 +498,7 @@ func TestComposeRunnerSocketIsConfigurable(t *testing.T) {
 // closed if a pre-existing artex-task-<id> network is not internal=true or
 // lacks runner-owned labels.
 func TestDockerBackendRejectsUnsafeExistingNetwork(t *testing.T) {
+	skipIfNotLinux(t)
 	cases := []struct {
 		name     string
 		internal bool

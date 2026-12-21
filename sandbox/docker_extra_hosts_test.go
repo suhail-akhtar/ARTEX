@@ -60,6 +60,7 @@ func TestExtraHostsFingerprintPreservesAddressFamily(t *testing.T) {
 }
 
 func TestDockerRecoveryReconcilesWorkerExtraHosts(t *testing.T) {
+	skipIfNotLinux(t)
 	current := []string{"host.docker.internal:host-gateway", "db.test:192.0.2.10"}
 	reordered := slices.Clone(current)
 	slices.Reverse(reordered)
@@ -136,6 +137,7 @@ func TestDockerRecoveryReconcilesWorkerExtraHosts(t *testing.T) {
 }
 
 func TestDockerRecoveryExtraHostsInspectFailureKeepsWorker(t *testing.T) {
+	skipIfNotLinux(t)
 	fake := &captureDocker{}
 	var backend *DockerBackend
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -175,6 +177,7 @@ func TestDockerRecoveryExtraHostsInspectFailureKeepsWorker(t *testing.T) {
 }
 
 func TestEnsureTaskStateCaptureReconcilesExtraHostChanges(t *testing.T) {
+	skipIfNotLinux(t)
 	fake := &captureDocker{}
 	backend, _ := newCaptureBackend(t, fake, "")
 	current := []string{"host.docker.internal:host-gateway", "db.test:192.0.2.10"}

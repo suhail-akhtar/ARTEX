@@ -18,6 +18,7 @@ import (
 // target in a task-writable directory that outlives the worker and is shared
 // with stateful MCP containers.
 func TestNormalizeExtraBindRefusesWorkspaceTargetsAndAllowsDedicatedPrefix(t *testing.T) {
+	skipIfNotLinux(t)
 	root := t.TempDir()
 	skipIfUnderRefused(t, root)
 	kb := filepath.Join(root, "kb")
@@ -84,6 +85,7 @@ func TestNormalizeExtraBindRefusesWorkspaceTargetsAndAllowsDedicatedPrefix(t *te
 // later bind inside it would let the daemon follow those symlinks. Siblings and
 // prefix-similar names must still be allowed.
 func TestFilterExtraBindsRejectsOverlappingContainerTargets(t *testing.T) {
+	skipIfNotLinux(t)
 	root := t.TempDir()
 	skipIfUnderRefused(t, root)
 	a := filepath.Join(root, "a")
@@ -146,6 +148,7 @@ func TestFilterExtraBindsRejectsOverlappingContainerTargets(t *testing.T) {
 // extra binds cannot be redirected because /workspace targets are refused and
 // every extra bind lives under the root-owned read-only /mnt/extra prefix.
 func TestEnsureTaskStoppedWorkerRestartCannotRedirectExtraBindViaWorkspaceSymlink(t *testing.T) {
+	skipIfNotLinux(t)
 	wsRoot, auditRoot, kbRoot, kb, realKB := extraBindsTestDirs(t)
 	t.Setenv(EnvWorkerExtraBindRoots, kbRoot)
 	// Supply both a disallowed /workspace target and an allowed /mnt/extra target.
@@ -252,6 +255,7 @@ func TestEnsureTaskStoppedWorkerRestartCannotRedirectExtraBindViaWorkspaceSymlin
 // worker creation or redirect an extra bind onto /usr/local/bin because extra
 // binds never target /workspace and MCP containers only mount /workspace:rw.
 func TestEnsureTaskConcurrentMCPWorkspaceSymlinkCannotRedirectExtraBind(t *testing.T) {
+	skipIfNotLinux(t)
 	wsRoot, auditRoot, kbRoot, kb, realKB := extraBindsTestDirs(t)
 	t.Setenv(EnvWorkerExtraBindRoots, kbRoot)
 	t.Setenv(EnvWorkerExtraBinds, kb+":/workspace/kb,"+kb+":/mnt/extra/kb")

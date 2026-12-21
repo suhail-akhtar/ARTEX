@@ -49,7 +49,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
 import type { LLMProfile, Task } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -268,7 +268,7 @@ function TaskDetailInner() {
   const searchParams = useSearchParams();
   const id = searchParams.get("id") ?? "";
   const [state, dispatch] = React.useReducer(taskDetailReducer, initialTaskDetailState);
-  const { task, paused, loaded } = state.detail;
+  const { task, paused, loaded, loadError } = state.detail;
   const [tab, setTab] = useQueryState(
     "tab",
     "overview",
@@ -319,6 +319,11 @@ function TaskDetailInner() {
   }, [id]);
 
   const taskLoadInFlight = React.useRef<string | null>(null);
+  // Author: Suhail Akhtar — a fresh handle on the loaded task for the memoized
+  // load() closure (memoized on [id]), so a transient poll failure can tell
+  // "never loaded" from "already have the task" without stale state.
+  const taskRef = React.useRef<Task | null>(null);
+  taskRef.current = task;
   const load = React.useCallback(() => {
     if (taskLoadInFlight.current === id) return;
     taskLoadInFlight.current = id;
@@ -334,10 +339,24 @@ function TaskDetailInner() {
           base.engine_mode = s?.engine_mode ?? at.engine_mode;
           base.paused = at.paused;
         }
-        dispatch({ type: "detailChanged", patch: { task: base, paused: at?.paused ?? base.paused ?? false } });
+        dispatch({
+          type: "detailChanged",
+          patch: { task: base, paused: at?.paused ?? base.paused ?? false, loadError: null },
+        });
       })
-      .catch(() => {
-        // Keep the last rendered task state during a transient poll failure.
+      .catch((e) => {
+        if (taskLoadInFlight.current !== id) return;
+        // Author: Suhail Akhtar — enhancement: distinguish "the task is gone"
+        // (404) from a request failure (network/5xx). A 404 keeps the existing
+        // "deleted or archived" message; any other error is recorded so the
+        // UI can show it and offer Retry instead of claiming deletion. Once a
+        // task has loaded, a transient poll failure keeps the last state.
+        if (taskRef.current) return;
+        const notFound = e instanceof ApiError && e.status === 404;
+        dispatch({
+          type: "detailChanged",
+          patch: { loadError: notFound ? "notfound" : (e as Error).message || "request failed" },
+        });
       })
       .finally(() => {
         if (taskLoadInFlight.current === id) {
@@ -405,18 +424,39 @@ function TaskDetailInner() {
   }
 
   if (!task) {
+    // Author: Suhail Akhtar — enhancement: a request failure (network/5xx) no
+    // longer masquerades as "the task was deleted". Only a 404 (or a settled
+    // load with no task) shows the deletion message; a real error shows the
+    // error and a Retry button so the operator can recover a transient failure.
+    const realError = loaded && loadError && loadError !== "notfound";
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
         <p className="text-muted-foreground">
-          {loaded ? t("Task {id} was deleted, archived, or does not exist", { id }) : t("Loading…")}
+          {!loaded
+            ? t("Loading…")
+            : realError
+              ? t("Could not load task {id}: {error}", { id, error: String(loadError) })
+              : t("Task {id} was deleted, archived, or does not exist", { id })}
         </p>
-        {loaded && (
-          <Button asChild variant="outline">
-            <Link href="/function/tasks">
-              <ArrowLeftIcon /> {t("Back to task list")}
-            </Link>
-          </Button>
-        )}
+        {loaded &&
+          (realError ? (
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button variant="outline" onClick={() => load()}>
+                {t("Retry")}
+              </Button>
+              <Button asChild variant="ghost">
+                <Link href="/function/tasks">
+                  <ArrowLeftIcon /> {t("Back to task list")}
+                </Link>
+              </Button>
+            </div>
+          ) : (
+            <Button asChild variant="outline">
+              <Link href="/function/tasks">
+                <ArrowLeftIcon /> {t("Back to task list")}
+              </Link>
+            </Button>
+          ))}
       </div>
     );
   }

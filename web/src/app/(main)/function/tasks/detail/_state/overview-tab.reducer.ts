@@ -91,7 +91,10 @@ export type OverviewTabState = {
 
 export type OverviewTabAction =
   | RequestAction<OverviewSection>
-  | { type: "overviewLoaded"; task: Task; stats: Stats; intents: TaskNode[]; findings: Finding[] }
+  // Each field is optional: the poll updates whichever requests succeeded and
+  // keeps the last snapshot of the rest.
+  // Author: Suhail Akhtar — Enhancement: partial overview updates when one poll request fails.
+  | { type: "overviewLoaded"; task?: Task; stats?: Stats; intents?: TaskNode[]; findings?: Finding[] }
   | { type: "coverageLoaded"; coverage: TaskCoverage }
   | { type: "frontierLoaded"; frontier: CoverageFrontierReport | null }
   | { type: "frontierWaiveOpened"; cell: FrontierCell }
@@ -149,10 +152,10 @@ export function overviewTabReducer(state: OverviewTabState, action: OverviewTabA
         ...state,
         data: {
           ...state.data,
-          task: action.task,
-          stats: action.stats,
-          intents: action.intents,
-          findings: action.findings,
+          task: action.task ?? state.data.task,
+          stats: action.stats ?? state.data.stats,
+          intents: action.intents ?? state.data.intents,
+          findings: action.findings ?? state.data.findings,
         },
       };
     case "coverageLoaded":

@@ -2,6 +2,8 @@
 
 import * as React from "react";
 
+import Link from "next/link";
+
 import { useQuery } from "@tanstack/react-query";
 import {
   ActivityIcon,
@@ -29,6 +31,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
+import { useAttention } from "@/hooks/use-attention";
 import { intlLocale, t } from "@/i18n";
 import { api, type TaskEgressView } from "@/lib/api";
 import {
@@ -39,7 +42,7 @@ import {
   isSameFrontierKey,
   MAX_WAIVER_REASON_LEN,
 } from "@/lib/coverage-frontier";
-import { formatBytes, formatShortDateTime, formatTokens } from "@/lib/format";
+import { formatBytes, formatDurationMs, formatShortDateTime, formatTokens } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
 import { queryKeys } from "@/lib/query/keys";
 import { scopeAddTarget } from "@/lib/scope-approval";
@@ -53,14 +56,19 @@ import {
 import type {
   AssetInterceptKind,
   AssetInterceptRule,
+  Finding,
   NewAssetType,
+  Stats,
+  Task,
   TaskConstraint,
   TaskGoal,
+  TaskNode,
   TaskScopeRow,
 } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 import { TargetPinsCard } from "../_components/target-pins-card";
-import { initialOverviewTabState, overviewTabReducer } from "../_state/overview-tab.reducer";
+import { initialOverviewTabState, overviewTabReducer, type TaskCoverage } from "../_state/overview-tab.reducer";
 import {
   initialTaskInterceptRulesCardState,
   taskInterceptRulesCardReducer,
@@ -122,9 +130,196 @@ function StatCard({
   );
 }
 
-export function OverviewTab({ taskId }: { taskId: string }) {
+// taskLastActivityMs returns the task's last-activity time in ms. The task API
+// sends last_activity_unix (seconds), not a last_activity string, so reading
+// the string field shows nothing; older mock data may still carry it.
+function taskLastActivityMs(task: Task | null): number | null {
+  if (!task) return null;
+  if (typeof task.last_activity_unix === "number" && task.last_activity_unix > 0) {
+    return task.last_activity_unix * 1000;
+  }
+  if (task.last_activity) {
+    const ms = Date.parse(task.last_activity);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return null;
+}
+
+// LiveProgressCard is the first thing on Overview: what the engagement is doing
+// right now, how far it has got and where the live feed, findings and report
+// live. The tab's data refreshes every 3s, so the numbers move without a reload.
+// Author: Suhail Akhtar — Enhancement: surface live progress at the top of Overview.
+function LiveProgressCard({
+  task,
+  stats,
+  intents,
+  findings,
+  coverage,
+  goalsPct,
+  updatedAt,
+  onOpenTab,
+}: {
+  task: Task | null;
+  stats: Stats | null;
+  intents: TaskNode[];
+  findings: Finding[];
+  coverage: TaskCoverage | null;
+  goalsPct: number;
+  updatedAt: number | null;
+  onOpenTab?: (tab: string) => void;
+}) {
+  const running = intents.filter((i) => i.state === "running");
+  const open = intents.filter((i) => i.state === "open");
+  const blocked = intents.filter((i) => i.state === "blocked");
+  const { data: attention } = useAttention();
+  const questions = task ? (attention?.questions ?? []).filter((q) => String(q.task_id) === task.id) : [];
+  const taskFindings = task ? findings.filter((f) => f.task_id === task.id) : findings;
+  const severity = task?.findings ?? {
+    critical: taskFindings.filter((f) => f.severity.toLowerCase() === "critical").length,
+    high: taskFindings.filter((f) => f.severity.toLowerCase() === "high").length,
+    medium: taskFindings.filter((f) => f.severity.toLowerCase() === "medium").length,
+    low: taskFindings.filter((f) => f.severity.toLowerCase() === "low").length,
+  };
+  const totalFindings = severity.critical + severity.high + severity.medium + severity.low;
+  const terminal = task ? ["done", "failed", "timeout"].includes(task.status) : false;
+  const engine = task?.paused ? "paused" : (stats?.engine_mode ?? task?.engine_mode ?? "idle");
+  const endMs = task?.completed_unix ? task.completed_unix * 1000 : Date.now();
+  const elapsed = task?.created_unix ? Math.max(0, endMs - task.created_unix * 1000) : null;
+  const lastSeen = taskLastActivityMs(task);
+  return (
+    <Card className="border-brand/30">
+      <CardHeader>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ActivityIcon className="size-4 text-info" /> {t("Live progress")}
+          </CardTitle>
+          <span className="inline-flex items-center gap-1 text-success text-xs">
+            <span className="size-1.5 animate-pulse rounded-full bg-success" /> {t("Live")}
+          </span>
+          {updatedAt != null && (
+            <span className="text-muted-foreground text-xs">
+              · {t("Last update {time}", { time: new Date(updatedAt).toLocaleTimeString(intlLocale) })}
+            </span>
+          )}
+          {onOpenTab && (
+            <div className="ml-auto flex flex-wrap gap-1.5">
+              <Button size="xs" variant="outline" onClick={() => onOpenTab("sessions")}>
+                {t("Activity")}
+              </Button>
+              <Button size="xs" variant="outline" onClick={() => onOpenTab("findings")}>
+                {t("Findings")}
+              </Button>
+              <Button size="xs" variant="outline" onClick={() => onOpenTab("report")}>
+                {t("Report")}
+              </Button>
+            </div>
+          )}
+        </div>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {task ? (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engine} dot />
+            {task.turbo && <Badge variant="secondary">{t("Turbo on")}</Badge>}
+            {elapsed != null && (
+              <span className="text-muted-foreground text-xs tabular-nums">
+                {t("Duration")} {formatDurationMs(elapsed)}
+              </span>
+            )}
+            {lastSeen != null && (
+              <span className="text-muted-foreground text-xs">
+                · {t("Last seen at {time}", { time: formatShortDateTime(lastSeen) })}
+              </span>
+            )}
+          </div>
+        ) : (
+          <p className="text-muted-foreground text-sm">{t("Loading…")}</p>
+        )}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          <div>
+            <div className="text-muted-foreground text-xs">{t("Running intents")}</div>
+            <div className="font-semibold text-2xl text-info tabular-nums">{running.length}</div>
+          </div>
+          <div>
+            <div className="text-muted-foreground text-xs">{t("Open intents")}</div>
+            <div className="font-semibold text-2xl tabular-nums">{open.length}</div>
+          </div>
+          <div>
+            <div className="text-muted-foreground text-xs">{t("Blocked intents")}</div>
+            <div className={cn("font-semibold text-2xl tabular-nums", blocked.length > 0 && "text-danger")}>
+              {blocked.length}
+            </div>
+          </div>
+          <div>
+            <div className="text-muted-foreground text-xs">{t("Findings")}</div>
+            <div className={cn("font-semibold text-2xl tabular-nums", totalFindings > 0 && "text-danger")}>
+              {totalFindings}
+            </div>
+            {totalFindings > 0 && (
+              <div className="mt-1 flex flex-wrap items-center gap-1">
+                {(["critical", "high", "medium", "low"] as const).map((sev) =>
+                  severity[sev] > 0 ? (
+                    <span key={sev} className="inline-flex items-center gap-1">
+                      <StatusBadge domain="severity" value={sev} />
+                      <span className="text-xs tabular-nums">{severity[sev]}</span>
+                    </span>
+                  ) : null,
+                )}
+              </div>
+            )}
+          </div>
+          <div>
+            <div className="text-muted-foreground text-xs">{t("Asset test coverage")}</div>
+            <div className="font-semibold text-2xl tabular-nums">
+              {coverage?.pct != null ? `${Math.round(coverage.pct * 100)}%` : "—"}
+            </div>
+            {coverage?.pct != null && <Progress value={Math.round(coverage.pct * 100)} className="mt-1.5 h-1.5" />}
+          </div>
+        </div>
+        {task && (task.goals_total ?? 0) > 0 && (
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-muted-foreground">{t("Goal progress")}</span>
+              <span className="tabular-nums">
+                {t("Goals {met}/{total}", { met: task.goals_met ?? 0, total: task.goals_total ?? 0 })} · {goalsPct}%
+              </span>
+            </div>
+            <Progress value={goalsPct} />
+          </div>
+        )}
+        {questions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-warning/40 bg-warning-soft px-2.5 py-1.5 text-warning text-xs">
+            <AlertTriangleIcon className="size-3.5 shrink-0" />
+            {t("A worker asked you a question")}
+            <Link href="/inbox" className="font-semibold underline">
+              {t("Needs you")}
+            </Link>
+          </div>
+        )}
+        {running.length > 0 ? (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-muted-foreground text-xs">{t("Running intents")}</span>
+            {running.slice(0, 3).map((i) => (
+              <div key={i.id} className="flex items-center gap-2 text-sm">
+                <StatusBadge domain="intent" value={i.state} />
+                <span className="min-w-0 flex-1 truncate" title={i.payload}>
+                  {i.payload}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          !terminal && !task?.paused && <p className="text-muted-foreground text-xs">{t("No running intents")}</p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+export function OverviewTab({ taskId, onOpenTab }: { taskId: string; onOpenTab?: (tab: string) => void }) {
   const [state, dispatch] = React.useReducer(overviewTabReducer, initialOverviewTabState);
   const { data, rerunning, modelTokens } = state;
+  const [updatedAt, setUpdatedAt] = React.useState<number | null>(null);
   const { task, stats, intents, findings, coverage, frontier } = data;
   const { cell: waiveCell, reason: waiveReason } = state.frontierWaive;
   const { pending: waiveBusy, error: waiveErr } = state.requests.frontierWaive;
@@ -352,30 +547,43 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       if (loading) return;
       loading = true;
       try {
-        const [taskResp, statsResp, intentsResp, findingsResp] = await Promise.all([
+        // Settle each request on its own: one failing endpoint must not freeze
+        // every value on the tab until the page is reloaded.
+        const [taskRes, statsRes, intentsRes, findingsRes] = await Promise.allSettled([
           api.task(taskId),
           api.stats(taskId),
           api.intents(taskId),
           api.findings(taskId),
         ]);
         if (cancelled) return;
-        const activeTask = statsResp.active_task;
-        dispatch({
-          type: "overviewLoaded",
-          task: activeTask
-            ? {
-                ...taskResp,
-                in_flight: activeTask.in_flight,
-                goals_total: activeTask.goals_total,
-                goals_met: activeTask.goals_met,
-                engine_mode: statsResp.engine_mode ?? activeTask.engine_mode,
-                paused: activeTask.paused,
-              }
-            : taskResp,
-          stats: statsResp,
-          intents: intentsResp,
-          findings: findingsResp,
-        });
+        const taskResp = taskRes.status === "fulfilled" ? taskRes.value : null;
+        const statsResp = statsRes.status === "fulfilled" ? statsRes.value : null;
+        const intentsResp = intentsRes.status === "fulfilled" ? intentsRes.value : null;
+        const findingsResp = findingsRes.status === "fulfilled" ? findingsRes.value : null;
+        if (taskResp || statsResp || intentsResp || findingsResp) {
+          const activeTask = statsResp?.active_task;
+          let nextTask: Task | undefined;
+          if (taskResp) {
+            nextTask = activeTask
+              ? {
+                  ...taskResp,
+                  in_flight: activeTask.in_flight,
+                  goals_total: activeTask.goals_total,
+                  goals_met: activeTask.goals_met,
+                  engine_mode: statsResp?.engine_mode ?? activeTask.engine_mode,
+                  paused: activeTask.paused,
+                }
+              : taskResp;
+          }
+          dispatch({
+            type: "overviewLoaded",
+            task: nextTask,
+            stats: statsResp ?? undefined,
+            intents: intentsResp ?? undefined,
+            findings: findingsResp ?? undefined,
+          });
+          setUpdatedAt(Date.now());
+        }
         // coverage is independent + may 503 when no asset store — fetch separately so
         // its failure never blocks the others. GET /tasks/{id}/coverage already embeds
         // `frontier` in coverage mode; only fall back to /coverage/frontier if absent.
@@ -386,7 +594,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             dispatch({ type: "coverageLoaded", coverage: c });
             if (c.frontier) {
               dispatch({ type: "frontierLoaded", frontier: c.frontier });
-            } else if (taskResp.task_mode === "coverage") {
+            } else if (taskResp?.task_mode === "coverage") {
               api
                 .taskCoverageFrontier(taskId)
                 .then((f) => {
@@ -428,6 +636,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
   const open = intents.filter((i) => i.state === "open");
   const blocked = intents.filter((i) => i.state === "blocked");
   const taskFindings = findings.filter((f) => f.task_id === taskId);
+  const lastActivityMs = taskLastActivityMs(task);
   const goalsPct = task?.goals_total ? Math.round(((task.goals_met ?? 0) / task.goals_total) * 100) : 0;
   const frontierPct = frontier ? frontierProgressPct(frontier) : null;
   const submitFrontierWaive = async () => {
@@ -457,6 +666,16 @@ export function OverviewTab({ taskId }: { taskId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
+      <LiveProgressCard
+        task={task}
+        stats={stats}
+        intents={intents}
+        findings={findings}
+        coverage={coverage}
+        goalsPct={goalsPct}
+        updatedAt={updatedAt}
+        onOpenTab={onOpenTab}
+      />
       {/* Original task description and goal (as filled in at creation), pinned at the top for reference. */}
       <Card>
         <CardHeader>
@@ -1190,7 +1409,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             <div className="text-xs text-muted-foreground">{t("Last activity")}</div>
             <div className="mt-1 inline-flex items-center gap-1 text-sm">
               <ClockIcon className="size-3.5" />
-              {task?.last_activity ? new Date(task.last_activity).toLocaleTimeString(intlLocale) : "—"}
+              {lastActivityMs != null ? new Date(lastActivityMs).toLocaleTimeString(intlLocale) : "—"}
             </div>
           </div>
           <div>

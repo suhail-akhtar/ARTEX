@@ -22,6 +22,23 @@ const sampleReport = {
   top_uncovered: [sampleCell],
 };
 
+test("a partial overview load keeps the pieces whose request failed", () => {
+  const loaded = reduce([
+    {
+      type: "overviewLoaded",
+      task: { id: "7" },
+      stats: { engine_mode: "exploring" },
+      intents: [{ id: "1", state: "running" }],
+      findings: [{ id: 1 }],
+    },
+  ]);
+  const partial = reduce([{ type: "overviewLoaded", findings: [{ id: 2 }] }], loaded);
+  assert.equal(partial.data.task, loaded.data.task);
+  assert.equal(partial.data.stats, loaded.data.stats);
+  assert.deepEqual(partial.data.intents, loaded.data.intents);
+  assert.deepEqual(partial.data.findings, [{ id: 2 }]);
+});
+
 test("frontier load and inline waive lifecycle updates report and clears editor", () => {
   const opened = reduce([
     { type: "frontierLoaded", frontier: sampleReport },

@@ -8,6 +8,7 @@ import { toast } from "sonner";
 
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { approvalStillPending } from "@/lib/approval-notice";
 import { openAssistant } from "@/lib/assistant-events";
 import { subscribeLive } from "@/lib/live-events";
 import { getLocalStorageValue } from "@/lib/local-storage.client";
@@ -17,9 +18,11 @@ import type { LiveEvent } from "@/lib/types";
 const BURST_MS = 8000;
 
 // ProactiveNotices raises a toast when something needs the operator or just
-// finished: a new approval request, a worker question, a critical or high
-// finding, an engagement that ended. Each toast offers the next step. Quiet
-// hours and the on/off switch live in the dock (notice-prefs).
+// finished: a new approval request that is still pending, a worker question, a
+// critical or high finding, an engagement that ended. Approvals Turbo mode, a
+// block rule or the target gate already decided are not announced. Each toast
+// offers the next step. Quiet hours and the on/off switch live in the dock
+// (notice-prefs).
 export function ProactiveNotices() {
   const router = useRouter();
   const pathname = usePathname() ?? "";
@@ -38,6 +41,7 @@ export function ProactiveNotices() {
   }, []);
 
   React.useEffect(() => {
+    let alive = true;
     // Notices of one kind that arrive close together share one toast, which
     // counts them: ten approvals at once are one "10 approvals" toast.
     const bursts = new Map<string, { count: number; at: number }>();
@@ -72,29 +76,42 @@ export function ProactiveNotices() {
       }
     };
     const inbox = { label: t("Review"), onClick: () => openAssistant({ tab: "inbox" }) };
+    const onApprovalScreen = () =>
+      pathRef.current.startsWith("/inbox") || pathRef.current.startsWith("/system/intercept/approvals");
 
     const onEvent = (ev: LiveEvent) => {
       switch (ev.type) {
         case "approval.created": {
-          if (pathRef.current.startsWith("/inbox") || pathRef.current.startsWith("/system/intercept/approvals")) return;
-          const n = burst("approval");
-          if (n > 1) {
+          if (onApprovalScreen()) return;
+          const announceApproval = () => {
+            if (!alive || onApprovalScreen()) return;
+            const n = burst("approval");
+            if (n > 1) {
+              announce(
+                t("{count} approvals need you", { count: n }),
+                t("Agents wait for your decisions."),
+                inbox,
+                "notice-approval",
+              );
+              return;
+            }
             announce(
-              t("{count} approvals need you", { count: n }),
-              t("Agents wait for your decisions."),
+              t("Approval needed"),
+              ev.task
+                ? t("An agent of engagement #{id} waits for your decision.", { id: ev.task })
+                : t("An agent waits for your decision."),
               inbox,
               "notice-approval",
             );
-            return;
-          }
-          announce(
-            t("Approval needed"),
-            ev.task
-              ? t("An agent of engagement #{id} waits for your decision.", { id: ev.task })
-              : t("An agent waits for your decision."),
-            inbox,
-            "notice-approval",
-          );
+          };
+          // Author: Suhail Akhtar — Bug fix: Turbo mode, block rules and the target
+          // gate decide requests without the operator; announce only a request that
+          // is still pending once the automatic decision has had time to land.
+          void approvalStillPending(ev.id ?? 0, (id) => api.interceptGetOne(id))
+            .then((pending) => {
+              if (pending) announceApproval();
+            })
+            .catch(() => undefined);
           return;
         }
         case "question.created": {
@@ -160,7 +177,11 @@ export function ProactiveNotices() {
         }
       }
     };
-    return subscribeLive(onEvent);
+    const unsubscribe = subscribeLive(onEvent);
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
   }, [router]);
 
   return null;

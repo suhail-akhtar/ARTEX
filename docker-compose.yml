@@ -109,6 +109,9 @@ services:
       # for CAPTCHAs, 2FA and interactive logins. Default off; see README.
       ARTEX_SHARED_BROWSER: ${ARTEX_SHARED_BROWSER:-}
       ARTEX_SHARED_BROWSER_LOCK_TIMEOUT: ${ARTEX_SHARED_BROWSER_LOCK_TIMEOUT:-}
+      # Opt-in ARTEX Red control plane (authorized adversary-emulation): off (default) | on.
+      # The module serves /api/red/* only while it is on; see docs/RED_TEAM.md.
+      ARTEX_RED_TEAM: ${ARTEX_RED_TEAM:-off}
       # Hierarchical run budgets: unset or 0 = unlimited (no change). See README.
       ARTEX_TASK_BUDGET_TOKENS: ${ARTEX_TASK_BUDGET_TOKENS:-}
       ARTEX_TASK_BUDGET_TURNS: ${ARTEX_TASK_BUDGET_TURNS:-}

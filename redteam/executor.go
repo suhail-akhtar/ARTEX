@@ -39,6 +39,12 @@ type RunRequest struct {
 	Params    map[string]string
 	Cleanup   bool
 	Timeout   time.Duration
+	// ScopedHosts, when set, is the pre-vetted host list a fan-out technique
+	// (T1018 subnet sweep) must sweep. Author: Suhail Akhtar — the caller
+	// expands any CIDR and re-validates every host against the rules of
+	// engagement in Go (redteam.RoE.ExpandScopedHosts); the script receives only
+	// these already-authorized hosts via RED_HOSTS and never decides scope.
+	ScopedHosts []string
 }
 
 // RunResult is what a Runner captured from one script execution.
@@ -168,6 +174,12 @@ func (r *LocalRunner) Run(ctx context.Context, req RunRequest) (RunResult, error
 		"PYTHONIOENCODING=utf-8",
 		"PYTHONDONTWRITEBYTECODE=1",
 	)
+	// Author: Suhail Akhtar — fan-out hosts, already expanded and re-validated
+	// against the RoE by the caller, are passed newline-separated so the script
+	// sweeps only authorized addresses.
+	if len(req.ScopedHosts) > 0 {
+		cmd.Env = append(cmd.Env, "RED_HOSTS="+strings.Join(req.ScopedHosts, "\n"))
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

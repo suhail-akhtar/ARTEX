@@ -3,7 +3,9 @@ package db
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -29,6 +31,45 @@ func (d *DB) InsertLogContext(ctx context.Context, level, tag, text string) (int
 		level, tag, text,
 	).Scan(&id)
 	return id, err
+}
+
+// InsertLogsContext appends several log lines in ONE multi-row INSERT and
+// returns the auto-assigned ids in input order (ids[i] belongs to lines[i]).
+// An empty input is a no-op.
+//
+// A single statement is one round trip and one commit for the whole batch. The
+// ids are BIGSERIAL values handed out as the rows are produced, so they ascend
+// in input order; they are sorted ascending before they are returned, so the
+// pairing with the input does not depend on the order RETURNING emits them.
+// The caller bounds the batch (persistLogs uses logBatchMax = 200 rows, 600
+// parameters, far under the protocol limit of 65535).
+// Author: Suhail Akhtar — perf: batch persistLogs (one INSERT per drained batch
+// instead of one round trip per log line).
+func (d *DB) InsertLogsContext(ctx context.Context, lines []DBLog) ([]int64, error) {
+	if len(lines) == 0 {
+		return nil, nil
+	}
+	var q strings.Builder
+	q.WriteString("INSERT INTO server_logs(level,tag,text) VALUES ")
+	args := make([]any, 0, len(lines)*3)
+	for i, l := range lines {
+		if i > 0 {
+			q.WriteByte(',')
+		}
+		fmt.Fprintf(&q, "($%d,$%d,$%d)", i*3+1, i*3+2, i*3+3)
+		args = append(args, l.Level, l.Tag, l.Text)
+	}
+	q.WriteString(" RETURNING id")
+	ids, err := queryListContext(ctx, d, func(rows *sql.Rows) (int64, error) {
+		var id int64
+		err := rows.Scan(&id)
+		return id, err
+	}, q.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(ids)
+	return ids, nil
 }
 
 // RecentLogs returns the most recent limit rows, oldest-first.

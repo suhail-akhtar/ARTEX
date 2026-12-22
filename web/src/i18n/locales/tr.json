@@ -3527,5 +3527,9 @@
   "Could not load the graph": "Grafik yüklenemedi",
   "Could not load the graph: {error}": "Grafik yüklenemedi: {error}",
   "Could not load findings": "Bulgular yüklenemedi",
-  "Could not load findings: {error}": "Bulgular yüklenemedi: {error}"
+  "Could not load findings: {error}": "Bulgular yüklenemedi: {error}",
+  "Could not load finding {id}: {error}": "{id} bulgusu yüklenemedi: {error}",
+  "No engagements yet. Click \"New engagement\" at the top right to start.": "Henüz angajman yok. Başlamak için sağ üstteki \"Yeni angajman\" düğmesine tıklayın.",
+  "Could not load engagements: {error}": "Angajmanlar yüklenemedi: {error}",
+  "Could not load some statistics: {error}": "Bazı istatistikler yüklenemedi: {error}"
 }

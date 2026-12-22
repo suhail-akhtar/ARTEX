@@ -439,6 +439,69 @@ func (r RoE) PermitsHost(host string) bool {
 	return matchesAny(r.Targets, h)
 }
 
+// MaxExpandProbe bounds how many addresses ExpandScopedHosts will walk through a
+// prefix before giving up, independent of MaxHosts. It keeps a wide prefix (say
+// a /16, which cannot be fully in scope unless the RoE explicitly lists it) from
+// becoming an unbounded loop while still letting a legitimately in-scope /24 be
+// enumerated in full.
+const MaxExpandProbe = 70000
+
+// ExpandScopedHosts expands an IPv4/IPv6 CIDR into the concrete host addresses
+// that are inside the RoE scope, returning them in ascending order.
+//
+// Author: Suhail Akhtar — Enhancement: T1018 subnet fan-out. This is the single
+// scope-enforcement point for the sweep: the Python technique script never sees
+// the CIDR and never decides scope. Every returned address must (1) parse, (2)
+// not fall in a loopback / link-local / multicast / broadcast / unspecified
+// range (isUnsafeAddr), and (3) satisfy roe.PermitsHost — i.e. match at least
+// one RoE target and no exclusion. The result is capped at roe.MaxHosts, and the
+// walk itself is bounded by MaxExpandProbe so an over-wide prefix cannot hang.
+// It returns an error (never a partial sweep of the wrong hosts) when the CIDR
+// is malformed, unsafe, or when more than MaxHosts in-scope hosts would result.
+func (r RoE) ExpandScopedHosts(cidr string) ([]string, error) {
+	p, err := netip.ParsePrefix(strings.TrimSpace(cidr))
+	if err != nil {
+		return nil, invalid("cidr", "must be a valid CIDR such as 198.51.100.0/24")
+	}
+	p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits())
+	if !p.Addr().Is4() && !p.Addr().Is6() {
+		return nil, invalid("cidr", "unsupported address family")
+	}
+	if isUnsafePrefix(p) {
+		return nil, invalid("cidr", "overlaps a loopback, link-local, multicast, broadcast or unspecified range")
+	}
+	limit := r.MaxHosts
+	if limit < 1 {
+		limit = DefaultMaxHosts
+	}
+	var out []string
+	walked := 0
+	for addr := p.Masked().Addr(); p.Contains(addr); addr = addr.Next() {
+		walked++
+		if walked > MaxExpandProbe {
+			return nil, invalid("cidr", "prefix is too large to enumerate within scope (walked %d addresses); narrow the CIDR or the RoE targets", MaxExpandProbe)
+		}
+		if !addr.IsValid() {
+			break
+		}
+		if isUnsafeAddr(addr) {
+			continue
+		}
+		host := addr.String()
+		if !r.PermitsHost(host) {
+			continue
+		}
+		out = append(out, host)
+		if len(out) > limit {
+			return nil, invalid("cidr", "in-scope host count exceeds max_hosts=%d; narrow the CIDR", limit)
+		}
+	}
+	if len(out) == 0 {
+		return nil, invalid("cidr", "no address in %s is inside the rules-of-engagement scope", p.String())
+	}
+	return out, nil
+}
+
 func matchesAny(targets []Target, canonicalHost string) bool {
 	for _, t := range targets {
 		if targetMatches(t, canonicalHost) {

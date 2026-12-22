@@ -242,6 +242,11 @@ type TaskEvent struct {
 	ToolInput  string `json:"tool_input"`  // tool-call only: input args (JSON text)
 	ToolOutput string `json:"tool_output"` // tool-call only: returned content
 	ToolIsErr  bool   `json:"tool_is_err"` // tool-call only: whether the tool returned an error
+	// Author: Suhail Akhtar — perf: NewToolCallsSince cuts ToolInput/ToolOutput in
+	// SQL, so the original character counts travel separately for the
+	// "(truncated, N chars in total)" note. Zero means "not provided".
+	ToolInputLen  int `json:"-"`
+	ToolOutputLen int `json:"-"`
 	// OccurredAt is when the event happened on the database clock: finding
 	// node, task, or tool-result creation, the goal node's last update (the
 	// met transition), or the task's terminal stamp for a timeout. The
@@ -301,6 +306,40 @@ func scanTaskRowEvent(rows *sql.Rows) (TaskEvent, error) {
 	return e, nil
 }
 
+// toolDetailSQLCap is how many characters of a tool call's input/output
+// NewToolCallsSince lets out of Postgres. The scheduler shows at most 1500 of
+// each in a trigger message; 4000 leaves headroom while a multi-megabyte body
+// never crosses the wire. Author: Suhail Akhtar — perf: bound detail columns in SQL.
+const toolDetailSQLCap = "4000"
+
+// MaxFindingIDSince returns the highest finding node id above lastID, or lastID
+// when there is none. It is the cheap way for the scheduler to advance its
+// finding watermark when no on_finding trigger is enabled: an index-bounded
+// scan above lastID instead of NewFindingsSince's join and payload decode.
+// Author: Suhail Akhtar — perf: skip full row scans while no trigger wants them.
+func (d *DB) MaxFindingIDSince(lastID int64) (int64, error) {
+	var maxID int64
+	err := d.QueryRow(`SELECT COALESCE(MAX(id), $1::bigint) FROM exploration_nodes WHERE kind='finding' AND id > $1`, lastID).Scan(&maxID)
+	return maxID, err
+}
+
+// MaxToolCallIDSince is MaxFindingIDSince for tool_result activity rows (the
+// rows NewToolCallsSince reports), without reading any detail column.
+// Author: Suhail Akhtar — perf: skip full detail scans while no trigger wants them.
+func (d *DB) MaxToolCallIDSince(lastID int64) (int64, error) {
+	var maxID int64
+	err := d.QueryRow(`SELECT COALESCE(MAX(id), $1::bigint) FROM activity WHERE kind='tool_result' AND tool <> '' AND id > $1`, lastID).Scan(&maxID)
+	return maxID, err
+}
+
+// MaxTaskIDSince is MaxFindingIDSince for the tasks NewTasksSince reports.
+// Author: Suhail Akhtar — perf: skip row scans while no on_task_create trigger exists.
+func (d *DB) MaxTaskIDSince(lastID int64) (int64, error) {
+	var maxID int64
+	err := d.QueryRow(`SELECT COALESCE(MAX(id), $1::bigint) FROM tasks WHERE id > $1`, lastID).Scan(&maxID)
+	return maxID, err
+}
+
 // NewToolCallsSince returns completed tool calls (a tool_result row) with activity
 // id > lastID across all live tasks, ordered by id (monotonic watermark → no
 // double-fire). It is driven by tool_result rows (the tool finished, so both input
@@ -309,13 +348,17 @@ func scanTaskRowEvent(rows *sql.Rows) (TaskEvent, error) {
 // repeats across turns (see toolResultOfUse).
 // Only task-execution activity is scanned — triggered agent runs are conversations
 // (conversation_activities), so a tool-call trigger never fires on its own output.
+// Author: Suhail Akhtar — perf: input/output are cut to toolDetailSQLCap characters
+// in SQL (original lengths returned in ToolInputLen/ToolOutputLen).
 func (d *DB) NewToolCallsSince(lastID int64) ([]TaskEvent, error) {
 	return queryList(d, func(rows *sql.Rows) (TaskEvent, error) {
 		var e TaskEvent
-		err := rows.Scan(&e.NodeID, &e.TaskID, &e.TaskDesc, &e.TaskGoal, &e.Tool, &e.ToolInput, &e.ToolOutput, &e.ToolIsErr, &e.OccurredAt)
+		err := rows.Scan(&e.NodeID, &e.TaskID, &e.TaskDesc, &e.TaskGoal, &e.Tool, &e.ToolInput, &e.ToolOutput, &e.ToolIsErr, &e.OccurredAt, &e.ToolInputLen, &e.ToolOutputLen)
 		return e, err
 	}, `
-SELECT r.id, t.id, t.description, t.goal, r.tool, COALESCE(u.detail,''), COALESCE(r.detail,''), r.is_error, r.created_at
+SELECT r.id, t.id, t.description, t.goal, r.tool,
+  left(COALESCE(u.detail,''), `+toolDetailSQLCap+`), left(COALESCE(r.detail,''), `+toolDetailSQLCap+`), r.is_error, r.created_at,
+  length(COALESCE(u.detail,'')), length(COALESCE(r.detail,''))
 FROM activity r
 JOIN tasks t ON t.exploration_id = r.exploration_id
 LEFT JOIN LATERAL (

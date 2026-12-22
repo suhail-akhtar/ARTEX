@@ -77,10 +77,11 @@ var catalog = []Technique{
 	},
 	{
 		ID: "T1018", Name: "Remote System Discovery", Tactic: "TA0007", TacticName: "Discovery", Risk: RiskR0,
-		Summary:       "Probes a short list of service ports to confirm the host is alive, and resolves its PTR record.",
-		TimeoutSecond: 45,
+		Summary:       "Confirms live hosts by probing a short list of service ports and resolving each PTR record. With a cidr, sweeps the whole in-scope subnet (every address re-checked against the rules of engagement and capped at max_hosts) and returns an alive-host map.",
+		TimeoutSecond: 180,
 		Params: []ParamSpec{
 			{Name: "ports", Description: "Comma-separated liveness probe ports", Default: "22,80,443,445,3389,5985,5986,139,135", Example: "22,445"},
+			{Name: "cidr", Description: "In-scope subnet to sweep (every host is re-validated against the RoE; capped at max_hosts). The action target remains a single in-scope anchor host.", Example: "198.51.100.0/24"},
 		},
 		Reference: "https://attack.mitre.org/techniques/T1018/",
 	},
@@ -130,12 +131,16 @@ var catalog = []Technique{
 	},
 	{
 		ID: "T1110.001", Name: "Password Guessing", Tactic: "TA0006", TacticName: "Credential Access", Risk: RiskR2,
-		Summary:       "Tries up to 50 candidate passwords for one account over SSH (bounded, stops at the first match).",
-		TimeoutSecond: 180,
+		Summary:       "Sprays up to 50 candidate passwords across one or more accounts over SSH in a bounded parallel pool; stops at the first match, time-boxed so it always returns evidence (the harmless id command is the only probe).",
+		TimeoutSecond: 240,
 		Params: []ParamSpec{
-			{Name: "username", Description: "Account name", Required: true, Example: "operator"},
+			{Name: "username", Description: "Single account name (use usernames for several)", Example: "operator"},
+			{Name: "usernames", Description: "Comma-separated account names to spray (max 20; overrides username)", Example: "operator,svc_backup"},
 			{Name: "passwords", Description: "Comma-separated candidate passwords (max 50)", Required: true},
 			{Name: "port", Description: "SSH port", Default: "22"},
+			{Name: "workers", Description: "Parallel attempts (1-16; lower is quieter and reduces lockout risk)", Default: "8", Example: "4"},
+			{Name: "per_attempt_ms", Description: "Per-attempt SSH timeout in ms (2000-30000)", Default: "12000"},
+			{Name: "stop_after_failures", Description: "Abort the spray after this many failed attempts (0 disables; lockout guard)", Default: "0", Example: "10"},
 		},
 		Reference: "https://attack.mitre.org/techniques/T1110/001/",
 	},

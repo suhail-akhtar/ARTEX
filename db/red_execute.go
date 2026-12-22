@@ -106,6 +106,21 @@ func (d *DB) ExecuteRedAction(ctx context.Context, roeID, actionID int64, actor 
 	if decision.Outcome != redteam.OutcomeAllow {
 		return redteam.Action{}, fmt.Errorf("%w: %s: %s", ErrRedConflict, decision.Code, decision.Reason)
 	}
+	// Author: Suhail Akhtar — Enhancement: T1018 subnet fan-out. When a cidr
+	// parameter is given, expand it to the concrete in-scope hosts here, in Go,
+	// where the RoE is in hand. ExpandScopedHosts re-validates every address
+	// against the rules of engagement and the host cap, so the sweep can never
+	// reach a host the RoE does not permit. A malformed or out-of-scope cidr
+	// fails the action before it is marked running.
+	var scopedHosts []string
+	if action.Technique == "T1018" {
+		if cidr := strings.TrimSpace(resolved["cidr"]); cidr != "" {
+			scopedHosts, err = roe.ExpandScopedHosts(cidr)
+			if err != nil {
+				return redteam.Action{}, fmt.Errorf("%w: %v", ErrRedConflict, err)
+			}
+		}
+	}
 	if err := scanRedAction(tx.QueryRow(`
 UPDATE red_actions
 SET state=$3, started_at=$4, finished_at=NULL, exit_code=NULL, output='', evidence='{}', cleaned_at=NULL,
@@ -128,7 +143,7 @@ WHERE id=$1 AND roe_id=$2 RETURNING `+redActionCols,
 	started := time.Now()
 	res, runErr := runner.Run(ctx, redteam.RunRequest{
 		ActionID: actionID, Technique: action.Technique, Target: action.Target,
-		Params: resolved, Timeout: tech.Timeout(),
+		Params: resolved, Timeout: tech.Timeout(), ScopedHosts: scopedHosts,
 	})
 	if runErr != nil { // the script could not be started at all
 		res.ExitCode = -1

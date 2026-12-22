@@ -24,7 +24,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useQueryState } from "@/hooks/use-query-state";
 import { intlLocale, t } from "@/i18n";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { findingReportMarkdown } from "@/lib/finding-report";
 import { findingReturnHref } from "@/lib/navigation";
 import { statusMeta } from "@/lib/status";
@@ -145,6 +145,9 @@ function FindingDetailRoute() {
 function FindingDetailInner({ id, contextTaskId, backHref }: { id: string; contextTaskId: string; backHref: string }) {
   const [finding, setFinding] = React.useState<Finding | null>(null);
   const [loaded, setLoaded] = React.useState(false);
+  // Author: Suhail Akhtar — bug fix: remember a non-404 load failure so a
+  // network/5xx error is not reported as "Finding not found".
+  const [loadError, setLoadError] = React.useState<string | null>(null);
   const [tab, setTab] = useQueryState("tab", "overview", ["overview", "report", "lineage"]);
 
   const load = React.useCallback(() => {
@@ -152,10 +155,16 @@ function FindingDetailInner({ id, contextTaskId, backHref }: { id: string; conte
       setLoaded(true);
       return;
     }
+    // Author: Suhail Akhtar — bug fix: only a 404 means "not found"; any other
+    // failure records the message so the page can show it with a Retry button.
+    setLoadError(null);
     api
       .getFinding(id, contextTaskId || undefined)
       .then((f) => setFinding(f))
-      .catch(() => setFinding(null))
+      .catch((e) => {
+        setFinding(null);
+        if (!(e instanceof ApiError && e.status === 404)) setLoadError((e as Error).message || "request failed");
+      })
       .finally(() => setLoaded(true));
   }, [contextTaskId, id]);
   React.useEffect(() => {
@@ -214,6 +223,35 @@ function FindingDetailInner({ id, contextTaskId, backHref }: { id: string; conte
   );
 
   if (!finding) {
+    // Author: Suhail Akhtar — bug fix: a request failure shows the error and a
+    // Retry button (Alert pattern of the Red page); only a 404 says "not found".
+    if (loaded && loadError) {
+      return (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10">
+          <Alert variant="danger" className="max-w-xl">
+            <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+              <span>{t("Could not load finding {id}: {error}", { id, error: loadError })}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  // Back to "Loading…" while retrying, so a 404 flash is impossible.
+                  setLoaded(false);
+                  load();
+                }}
+              >
+                {t("Retry")}
+              </Button>
+            </AlertDescription>
+          </Alert>
+          <Button asChild variant="ghost">
+            <Link href={backHref}>
+              <ArrowLeftIcon /> {t("Back to findings")}
+            </Link>
+          </Button>
+        </div>
+      );
+    }
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
         <p className="text-muted-foreground">{loaded ? t("Finding {id} not found", { id }) : t("Loading…")}</p>

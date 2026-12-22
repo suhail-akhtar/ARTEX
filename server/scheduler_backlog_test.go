@@ -25,6 +25,9 @@ type fakeSchedStore struct {
 	triggers [][]driver.Value
 	tasks    []fakeSchedTask
 	execs    []string
+
+	maxQueries int // max-id watermark queries served (no event rows read)
+	rowQueries int // event-row scans served (findings / tasks / tool calls)
 }
 
 type fakeSchedTask struct {
@@ -59,6 +62,28 @@ func (c *fakeSchedConn) QueryContext(_ context.Context, query string, args []dri
 	defer c.store.mu.Unlock()
 
 	switch {
+	case strings.Contains(query, "MAX(id)"):
+		// Author: Suhail Akhtar — perf: the cheap max-id watermark queries
+		// (MaxFindingIDSince / MaxTaskIDSince / MaxToolCallIDSince). Counted so a
+		// test can prove the no-trigger path never selects event rows.
+		c.store.maxQueries++
+		since, _ := args[0].Value.(int64)
+		maxID := since
+		switch {
+		case strings.Contains(query, "FROM exploration_nodes"):
+			for _, id := range c.store.findings {
+				if id > maxID {
+					maxID = id
+				}
+			}
+		case strings.Contains(query, "FROM tasks"):
+			for _, task := range c.store.tasks {
+				if task.id > maxID {
+					maxID = task.id
+				}
+			}
+		}
+		return &fakeSchedRows{cols: []string{"max"}, data: [][]driver.Value{{maxID}}}, nil
 	case strings.Contains(query, "FROM agent_triggers"):
 		// Column count must match db.triggerCols so Scan accepts the rows.
 		return &fakeSchedRows{cols: make([]string, 22), data: c.store.triggers}, nil
@@ -70,6 +95,7 @@ func (c *fakeSchedConn) QueryContext(_ context.Context, query string, args []dri
 		}
 		return rows, nil
 	case strings.Contains(query, "n.kind='finding'"):
+		c.store.rowQueries++
 		var since int64
 		if len(args) > 0 {
 			since, _ = args[0].Value.(int64)
@@ -86,6 +112,7 @@ func (c *fakeSchedConn) QueryContext(_ context.Context, query string, args []dri
 		}
 		return rows, nil
 	case strings.Contains(query, "FROM tasks") && strings.Contains(query, "id > $1"):
+		c.store.rowQueries++
 		var since int64
 		if len(args) > 0 {
 			since, _ = args[0].Value.(int64)
@@ -230,5 +257,113 @@ func TestActivatedTriggersBound(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Author: Suhail Akhtar — perf: with no trigger enabled, step() must consume
+// findings and tasks through the cheap max-id queries, not by selecting rows,
+// and the consumed watermark must still mean a trigger enabled afterwards only
+// sees NEW events (the core no-replay invariant).
+func TestSchedulerNoTriggersAdvancesWatermarkWithoutRowScan(t *testing.T) {
+	store := &fakeSchedStore{
+		state:    map[string]string{schedKeyLastFinding: "40", schedKeyLastTaskCreate: "10"},
+		findings: []int64{41, 42},
+		tasks:    []fakeSchedTask{{id: 11, createdAt: time.Unix(11, 0)}, {id: 12, createdAt: time.Unix(12, 0)}},
+	}
+	sqlDB := sql.OpenDB(store)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	sc := &Scheduler{pg: &db.DB{DB: sqlDB}}
+
+	sc.step()
+
+	if store.rowQueries != 0 {
+		t.Fatalf("step with no enabled triggers selected event rows %d time(s); it must use the max-id watermark path", store.rowQueries)
+	}
+	if store.maxQueries == 0 {
+		t.Fatal("max-id watermark path was never taken")
+	}
+	if got := store.state[schedKeyLastFinding]; got != "42" {
+		t.Fatalf("finding watermark = %q, want 42", got)
+	}
+	if got := store.state[schedKeyLastTaskCreate]; got != "12" {
+		t.Fatalf("task-create watermark = %q, want 12", got)
+	}
+
+	// An unchanged tick writes nothing.
+	execs := len(store.execs)
+	sc.step()
+	if len(store.execs) != execs {
+		t.Fatalf("idle tick wrote scheduler_state again (%d execs, want %d)", len(store.execs), execs)
+	}
+
+	// A trigger enabled now sees only events above the consumed watermark:
+	// the old findings 41 and 42 are not replayed, a new one (43) is the only
+	// candidate.
+	store.findings = append(store.findings, 43)
+	events, err := sc.pg.NewFindingsSince(42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].NodeID != 43 {
+		t.Fatalf("after the skip, events above the watermark = %v, want only finding 43", events)
+	}
+}
+
+// A watermark never moves backwards, even if the max-id query reports less
+// (e.g. rows purged): the helper only writes on a real advance.
+func TestSchedulerAdvanceWatermarkNeverRegresses(t *testing.T) {
+	store := &fakeSchedStore{state: map[string]string{}}
+	sqlDB := sql.OpenDB(store)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	sc := &Scheduler{pg: &db.DB{DB: sqlDB}}
+
+	sc.advanceWatermark("k", 50, func(int64) (int64, error) { return 10, nil })
+	sc.advanceWatermark("k", 50, func(int64) (int64, error) { return 50, nil })
+	sc.advanceWatermark("k", 50, func(int64) (int64, error) { return 0, errors.New("boom") })
+	if len(store.execs) != 0 {
+		t.Fatalf("watermark written without an advance: %v", store.execs)
+	}
+	sc.advanceWatermark("k", 50, func(int64) (int64, error) { return 51, nil })
+	if store.state["k"] != "51" {
+		t.Fatalf("watermark = %q, want 51", store.state["k"])
+	}
+}
+
+// Author: Suhail Akhtar — perf: the fired-set is read from scheduler_state once
+// and then served from memory; a failed save drops the cache so the next read
+// returns to the persisted value (at-least-once, as before the cache).
+func TestSchedulerFiredSetCache(t *testing.T) {
+	store := &fakeSchedStore{state: map[string]string{schedKeyFiredGoals: "[1,2]"}}
+	sqlDB := sql.OpenDB(store)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	sc := &Scheduler{pg: &db.DB{DB: sqlDB}}
+
+	set := sc.firedSet(schedKeyFiredGoals)
+	if !set[1] || !set[2] || len(set) != 2 {
+		t.Fatalf("firedSet = %v, want {1,2}", set)
+	}
+	store.state[schedKeyFiredGoals] = "[]" // a re-read would now see an empty set
+	if got := sc.firedSet(schedKeyFiredGoals); len(got) != 2 {
+		t.Fatalf("second firedSet re-read the database: %v", got)
+	}
+
+	set[3] = true
+	sc.saveFiredSet(schedKeyFiredGoals, set)
+	if got := sc.firedSet(schedKeyFiredGoals); !got[3] {
+		t.Fatalf("saved set not served from cache: %v", got)
+	}
+}
+
+func TestTruncOfReportsOriginalLength(t *testing.T) {
+	cut := strings.Repeat("é", 2000) // what SQL left(.., 4000) would let through
+	got := truncOf(cut, 1500, 9000)
+	if !strings.HasSuffix(got, "…(truncated, 9000 chars in total)") {
+		t.Fatalf("truncOf tail = %q", got[len(got)-40:])
+	}
+	if got := truncOf("short", 1500, 5); got != "short" {
+		t.Fatalf("short string altered: %q", got)
+	}
+	if a, b := trunc(cut, 1500), truncOf(cut, 1500, 0); a != b {
+		t.Fatal("trunc must equal truncOf with no recorded total")
 	}
 }

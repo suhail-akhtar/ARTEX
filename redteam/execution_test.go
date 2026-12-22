@@ -672,3 +672,266 @@ func containsArg(argv []string, want string) bool {
 	}
 	return false
 }
+
+// Author: Suhail Akhtar — Enhancement: T1018 subnet fan-out. ExpandScopedHosts is
+// the single scope-enforcement point for the sweep, so it is tested hardest:
+// every returned host must be in the RoE targets, out of the exclusions, safe,
+// and within max_hosts; a CIDR that reaches no in-scope host, overlaps an unsafe
+// range, or exceeds the host cap must error rather than return the wrong hosts.
+func TestExpandScopedHosts(t *testing.T) {
+	roe := RoE{
+		Status:   StatusActive,
+		MaxHosts: 64,
+		Targets: []Target{
+			{Kind: TargetCIDR, Value: "198.51.100.0/28"}, // .0-.15
+		},
+		Exclusions: []Target{
+			{Kind: TargetIP, Value: "198.51.100.5"}, // one carved out
+		},
+	}
+
+	// A /29 inside the in-scope /28 expands to its hosts minus the exclusion.
+	hosts, err := roe.ExpandScopedHosts("198.51.100.0/29") // .0-.7
+	if err != nil {
+		t.Fatalf("in-scope /29: %v", err)
+	}
+	want := []string{"198.51.100.0", "198.51.100.1", "198.51.100.2", "198.51.100.3",
+		"198.51.100.4", "198.51.100.6", "198.51.100.7"} // .5 excluded
+	if strings.Join(hosts, ",") != strings.Join(want, ",") {
+		t.Fatalf("expanded = %v, want %v", hosts, want)
+	}
+	for _, h := range hosts {
+		if !roe.PermitsHost(h) {
+			t.Fatalf("expanded host %s is not permitted by the RoE", h)
+		}
+		if h == "198.51.100.5" {
+			t.Fatal("excluded host leaked into the sweep")
+		}
+	}
+
+	// A CIDR that extends beyond the in-scope /28 only yields the in-scope part;
+	// the out-of-scope addresses (.16+) must never appear.
+	hosts, err = roe.ExpandScopedHosts("198.51.100.0/27") // .0-.31, only .0-.15 in scope
+	if err != nil {
+		t.Fatalf("partially in-scope /27: %v", err)
+	}
+	for _, h := range hosts {
+		if !roe.PermitsHost(h) {
+			t.Fatalf("out-of-scope host %s returned", h)
+		}
+	}
+	if len(hosts) != 15 { // 16 hosts in the /28 minus the excluded .5
+		t.Fatalf("in-scope count = %d, want 15 (/28 minus one exclusion)", len(hosts))
+	}
+
+	// Error cases must not return a partial/wrong sweep.
+	for name, cidr := range map[string]string{
+		"malformed":    "not-a-cidr",
+		"loopback":     "127.0.0.0/24",
+		"out of scope": "203.0.113.0/24",
+	} {
+		if got, err := roe.ExpandScopedHosts(cidr); err == nil {
+			t.Fatalf("%s cidr %q accepted: %v", name, cidr, got)
+		}
+	}
+
+	// The host cap is enforced: a wider in-scope target with a small max_hosts
+	// must error rather than sweep more hosts than authorized.
+	capped := RoE{
+		Status: StatusActive, MaxHosts: 4,
+		Targets: []Target{{Kind: TargetCIDR, Value: "198.51.100.0/24"}},
+	}
+	if got, err := capped.ExpandScopedHosts("198.51.100.0/28"); err == nil {
+		t.Fatalf("host cap not enforced: got %d hosts", len(got))
+	}
+}
+
+// Author: Suhail Akhtar — Enhancement: with ScopedHosts set, T1018 sweeps every
+// supplied host and returns an alive-host map; it probes only the hosts it is
+// handed (never a CIDR). Driven against real loopback listeners.
+func TestT1018SubnetSweep(t *testing.T) {
+	runner := NewLocalRunner()
+	requirePython(t, runner)
+
+	// One live listener (127.0.0.2) and one dead address (127.0.0.3) — both are
+	// passed as the already-vetted host list, so the script does no scope work.
+	srv, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer srv.Close()
+	port := strconv.Itoa(srv.Addr().(*net.TCPAddr).Port)
+
+	// 127.0.0.1 is alive on the test port; a high-numbered unused loopback is not.
+	res, err := runner.Run(context.Background(), RunRequest{
+		ActionID: 10, Technique: "T1018", Target: "127.0.0.1",
+		Params:      map[string]string{"ports": port},
+		ScopedHosts: []string{"127.0.0.1", "127.0.0.9"},
+	})
+	if err != nil {
+		t.Fatalf("T1018 sweep run: %v", err)
+	}
+	if res.ExitCode != 0 || res.TimedOut {
+		t.Fatalf("T1018 sweep exit=%d stderr=%s", res.ExitCode, res.Stderr)
+	}
+	if res.Evidence["swept"] != float64(2) {
+		t.Fatalf("swept = %v, want 2; evidence=%v", res.Evidence["swept"], res.Evidence)
+	}
+	alive, _ := res.Evidence["alive_hosts"].([]any)
+	if len(alive) != 1 || alive[0] != "127.0.0.1" {
+		t.Fatalf("alive_hosts = %v, want [127.0.0.1]", res.Evidence["alive_hosts"])
+	}
+}
+
+// Author: Suhail Akhtar — Enhancement: T1110.001 is now a bounded, parallel,
+// time-boxed SSH password spray. This test drives the real embedded script with
+// np.ssh_exec stubbed (no network, no ssh client) and proves the three
+// behaviours the rewrite guarantees: (1) a spray across several accounts records
+// which account/password matched (credential chaining input); (2) a run where
+// every attempt fails still emits structured evidence listing every attempt —
+// the old serial version could be killed by the executor before it ever reached
+// np.emit(), losing all evidence and any match; (3) the stop_after_failures
+// lockout guard halts the spray early.
+func TestT1110PasswordSprayEvidenceAndMatch(t *testing.T) {
+	runner := NewLocalRunner()
+	requirePython(t, runner)
+	python, err := runner.interpreter()
+	if err != nil {
+		t.Skipf("python interpreter not available: %v", err)
+	}
+	lib, err := SharedProbeLibrarySource()
+	if err != nil {
+		t.Fatalf("embedded netprobe: %v", err)
+	}
+	script, err := ReadTechniqueScript("T1110.001", false)
+	if err != nil {
+		t.Fatalf("read T1110.001 script: %v", err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "netprobe.py"), []byte(lib), 0o600); err != nil {
+		t.Fatalf("write netprobe: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "t1110_001.py"), []byte(script), 0o600); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+
+	// runSpray imports the real technique module with np.ssh_exec replaced by a
+	// stub whose policy decides which (user,password) authenticates. It returns
+	// the parsed RED_RESULT evidence. The module is run via runpy so its top
+	// level executes exactly as the executor would run it.
+	runSpray := func(t *testing.T, params map[string]string, stub string) map[string]any {
+		t.Helper()
+		pj, _ := json.Marshal(params)
+		harness := fmt.Sprintf(`
+import json, os, runpy
+os.environ["RED_TARGET"] = "198.51.100.7"
+os.environ["RED_PARAMS"] = %q
+os.environ["RED_ACTION_ID"] = "1"
+import netprobe as np
+%s
+np.ssh_exec = _stub
+captured = {}
+_real_emit = np.emit
+def _emit(evidence, code=0):
+    captured["evidence"] = evidence
+    captured["code"] = code
+    raise SystemExit(code)
+np.emit = _emit
+try:
+    runpy.run_path("t1110_001.py", run_name="__main__")
+except SystemExit:
+    pass
+print("HARNESS_RESULT: " + json.dumps(captured))
+`, string(pj), stub)
+		hp := filepath.Join(dir, "harness.py")
+		if err := os.WriteFile(hp, []byte(harness), 0o600); err != nil {
+			t.Fatalf("write harness: %v", err)
+		}
+		cmd := exec.CommandContext(context.Background(), python, hp)
+		cmd.Dir = dir
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("harness run: %v\nstderr=%s", err, stderr.String())
+		}
+		var evidence map[string]any
+		for _, line := range strings.Split(stdout.String(), "\n") {
+			if strings.HasPrefix(line, "HARNESS_RESULT: ") {
+				var out struct {
+					Evidence map[string]any `json:"evidence"`
+				}
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "HARNESS_RESULT: ")), &out); err != nil {
+					t.Fatalf("decode harness result: %v\nline=%s", err, line)
+				}
+				evidence = out.Evidence
+			}
+		}
+		if evidence == nil {
+			t.Fatalf("script emitted no evidence\nstdout=%s\nstderr=%s", stdout.String(), stderr.String())
+		}
+		return evidence
+	}
+
+	// 1. Spray: only svc_backup with password "pw3" authenticates. The spray must
+	// find it and record the matched user and the candidate index of "pw3".
+	t.Run("records the match", func(t *testing.T) {
+		stub := `
+def _stub(host, port, username, password, command, timeout=12.0):
+    if username == "svc_backup" and password == "pw3":
+        return {"ok": True, "exit_code": 0, "stdout": "uid=0"}
+    return {"ok": False, "exit_code": 255}
+`
+		ev := runSpray(t, map[string]string{
+			"usernames": "root,svc_backup", "passwords": "pw1,pw2,pw3", "workers": "4",
+		}, stub)
+		if ev["authenticated"] != true {
+			t.Fatalf("authenticated = %v, want true; evidence=%v", ev["authenticated"], ev)
+		}
+		users, _ := ev["matched_users"].([]any)
+		if len(users) != 1 || users[0] != "svc_backup" {
+			t.Fatalf("matched_users = %v, want [svc_backup]", ev["matched_users"])
+		}
+		matches, _ := ev["matches"].(map[string]any)
+		if matches["svc_backup"] != float64(2) { // "pw3" is index 2
+			t.Fatalf("matches = %v, want svc_backup->2", matches)
+		}
+	})
+
+	// 2. Evidence is always emitted even when nothing authenticates: the old
+	// serial version could be killed before np.emit(); the rewrite guarantees a
+	// result with every attempt recorded.
+	t.Run("emits evidence on total failure", func(t *testing.T) {
+		stub := `
+def _stub(host, port, username, password, command, timeout=12.0):
+    return {"ok": False, "exit_code": 255}
+`
+		ev := runSpray(t, map[string]string{
+			"usernames": "root,admin", "passwords": "a,b,c", "workers": "4",
+		}, stub)
+		if ev["authenticated"] != false {
+			t.Fatalf("authenticated = %v, want false", ev["authenticated"])
+		}
+		attempts, _ := ev["attempts"].([]any)
+		if len(attempts) != 6 { // 2 users x 3 passwords, all tried
+			t.Fatalf("attempts = %d, want 6; evidence=%v", len(attempts), ev)
+		}
+	})
+
+	// 3. The lockout guard stops the spray after N failures so it cannot keep
+	// hammering a locking account.
+	t.Run("lockout guard stops early", func(t *testing.T) {
+		stub := `
+def _stub(host, port, username, password, command, timeout=12.0):
+    return {"ok": False, "exit_code": 255}
+`
+		ev := runSpray(t, map[string]string{
+			"username": "root", "passwords": "a,b,c,d,e,f,g,h", "workers": "1",
+			"stop_after_failures": "3",
+		}, stub)
+		attempts, _ := ev["attempts"].([]any)
+		if len(attempts) > 4 { // 3 failures trip the guard (one in-flight tolerated)
+			t.Fatalf("lockout guard did not stop: %d attempts, want <=4", len(attempts))
+		}
+	})
+}

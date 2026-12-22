@@ -18,10 +18,13 @@ import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import { AskAssistantBar } from "@/components/ask-assistant-bar";
 import { StatusBadge } from "@/components/status-badge";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { ASSET_KIND_CATEGORY, categoryChip, categoryFill, workerCategory } from "@/lib/categories";
@@ -116,9 +119,19 @@ export default function DashboardPage() {
   const { findings, stats, settings, pending, activity, convTokens } = live;
   const { traffic, assetCounts, tools, llmProfiles, usageStats } = system;
   const { version: tokenVersion, tab: tokenTab, days: tokenDays } = tokenView;
+  // Author: Suhail Akhtar — bug fix: first-load flags (skeletons instead of zeros / "No data"),
+  // and a nonce that re-runs the poll effects when the operator presses Retry on the error banner.
+  const { tasks: tasksStatus, live: liveStatus, system: systemStatus } = state.status;
+  const tasksReady = tasksStatus.loaded;
+  const liveReady = liveStatus.loaded;
+  const systemReady = systemStatus.loaded;
+  const tokensReady = tasksReady && liveReady && systemReady;
+  const [retryNonce, setRetryNonce] = React.useState(0);
+  const statsError = tasksStatus.error ?? liveStatus.error ?? systemStatus.error;
 
   // The task list is the most expensive dashboard source. Poll it independently
   // so a large history cannot hold back every other dashboard panel.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retryNonce intentionally re-runs the poll when Retry is pressed
   React.useEffect(() => {
     let alive = true;
     let loading = false;
@@ -134,8 +147,9 @@ export default function DashboardPage() {
           signature = nextSignature;
           dispatch({ type: "tasksLoaded", tasks: tr.tasks });
         }
-      } catch {
-        /* transient errors — next poll retries */
+      } catch (e) {
+        // Author: Suhail Akhtar — bug fix: surface the failure (stale data kept; next poll retries).
+        if (alive) dispatch({ type: "sourceFailed", source: "tasks", error: (e as Error).message || "request failed" });
       } finally {
         loading = false;
       }
@@ -146,9 +160,10 @@ export default function DashboardPage() {
       alive = false;
       stopPolling();
     };
-  }, []);
+  }, [retryNonce]);
 
   // The remaining fast sources stay batched so one poll causes a single render.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retryNonce intentionally re-runs the poll when Retry is pressed
   React.useEffect(() => {
     let alive = true;
     let loading = false;
@@ -178,8 +193,9 @@ export default function DashboardPage() {
             convTokens: conversationTokens,
           },
         });
-      } catch {
-        // Preserve stale data and retry on the next interval.
+      } catch (e) {
+        // Author: Suhail Akhtar — bug fix: surface the failure; stale data is preserved and the next interval retries.
+        if (alive) dispatch({ type: "sourceFailed", source: "live", error: (e as Error).message || "request failed" });
       } finally {
         loading = false;
       }
@@ -190,9 +206,10 @@ export default function DashboardPage() {
       alive = false;
       stopPolling();
     };
-  }, [company]);
+  }, [company, retryNonce]);
 
   // slow poll: traffic, assets, system-static (every 15s)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retryNonce intentionally re-runs the poll when Retry is pressed
   React.useEffect(() => {
     let alive = true;
     const load = async () => {
@@ -221,8 +238,10 @@ export default function DashboardPage() {
             usageStats: usage,
           },
         });
-      } catch {
-        /* transient errors */
+      } catch (e) {
+        // Author: Suhail Akhtar — bug fix: surface the failure instead of silently showing zeros.
+        if (alive)
+          dispatch({ type: "sourceFailed", source: "system", error: (e as Error).message || "request failed" });
       }
     };
     void load();
@@ -231,7 +250,7 @@ export default function DashboardPage() {
       alive = false;
       stopPolling();
     };
-  }, []);
+  }, [retryNonce]);
 
   // ── derived ───────────────────────────────────────────────────────────────
 
@@ -472,6 +491,18 @@ export default function DashboardPage() {
         <p className="text-muted-foreground text-xs">{t("System-wide status · live refresh")}</p>
       </div>
 
+      {/* Author: Suhail Akhtar — bug fix: a failed poll is shown (with Retry) instead of silent zeros. */}
+      {statsError && (
+        <Alert variant="danger">
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <span>{t("Could not load some statistics: {error}", { error: statsError })}</span>
+            <Button variant="outline" size="sm" onClick={() => setRetryNonce((n) => n + 1)}>
+              {t("Retry")}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
       {/* ── Row 1: 5 stat cards ── */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {/* Active tasks */}
@@ -481,21 +512,28 @@ export default function DashboardPage() {
               <TargetIcon className="size-3" /> {t("Active engagements")}
             </div>
             <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-semibold tabular-nums">{tasksByStatus.running ?? 0}</span>
-              <span className="text-xs text-muted-foreground">/ {tasks.length}</span>
+              {tasksReady ? (
+                <>
+                  <span className="text-2xl font-semibold tabular-nums">{tasksByStatus.running ?? 0}</span>
+                  <span className="text-xs text-muted-foreground">/ {tasks.length}</span>
+                </>
+              ) : (
+                <Skeleton className="h-8 w-14" />
+              )}
             </div>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px]">
-            {(tasksByStatus.running ?? 0) > 0 && (
+            {!tasksReady && <Skeleton className="h-3 w-24" />}
+            {tasksReady && (tasksByStatus.running ?? 0) > 0 && (
               <span className="text-info">{t("Exploring {count}", { count: tasksByStatus.running })}</span>
             )}
-            {(tasksByStatus.paused ?? 0) > 0 && (
+            {tasksReady && (tasksByStatus.paused ?? 0) > 0 && (
               <span className="text-warning">{t("Paused {count}", { count: tasksByStatus.paused })}</span>
             )}
-            {(tasksByStatus.done ?? 0) > 0 && (
+            {tasksReady && (tasksByStatus.done ?? 0) > 0 && (
               <span className="text-success">{t("Completed {count}", { count: tasksByStatus.done })}</span>
             )}
-            {tasks.length === 0 && <span className="text-muted-foreground">{t("No tasks")}</span>}
+            {tasksReady && tasks.length === 0 && <span className="text-muted-foreground">{t("No tasks")}</span>}
           </CardContent>
         </Card>
 
@@ -505,13 +543,23 @@ export default function DashboardPage() {
             <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
               <BugIcon className="size-3" /> {t("Confirmed findings")}
             </div>
-            <div className="text-2xl font-semibold tabular-nums">{findings.length}</div>
+            {liveReady ? (
+              <div className="text-2xl font-semibold tabular-nums">{findings.length}</div>
+            ) : (
+              <Skeleton className="h-8 w-14" />
+            )}
           </CardHeader>
           <CardContent className="flex flex-wrap gap-2.5 text-[10px]">
-            <span className="text-critical">{t("Critical {count}", { count: findingsBySev.critical })}</span>
-            <span className="text-danger">{t("High {count}", { count: findingsBySev.high })}</span>
-            <span className="text-warning">{t("Medium {count}", { count: findingsBySev.medium })}</span>
-            <span className="text-subtle">{t("Low {count}", { count: findingsBySev.low })}</span>
+            {liveReady ? (
+              <>
+                <span className="text-critical">{t("Critical {count}", { count: findingsBySev.critical })}</span>
+                <span className="text-danger">{t("High {count}", { count: findingsBySev.high })}</span>
+                <span className="text-warning">{t("Medium {count}", { count: findingsBySev.medium })}</span>
+                <span className="text-subtle">{t("Low {count}", { count: findingsBySev.low })}</span>
+              </>
+            ) : (
+              <Skeleton className="h-3 w-32" />
+            )}
           </CardContent>
         </Card>
 
@@ -521,7 +569,11 @@ export default function DashboardPage() {
             <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
               <NetworkIcon className="size-3" /> {t("Asset nodes")}
             </div>
-            <div className="text-2xl font-semibold tabular-nums">{totalAssets}</div>
+            {systemReady ? (
+              <div className="text-2xl font-semibold tabular-nums">{totalAssets}</div>
+            ) : (
+              <Skeleton className="h-8 w-14" />
+            )}
           </CardHeader>
           <CardContent className="text-[10px] text-muted-foreground">{t("Shared across tasks")}</CardContent>
         </Card>
@@ -532,10 +584,16 @@ export default function DashboardPage() {
             <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
               <ActivityIcon className="size-3" /> {t("Traffic exchanges")}
             </div>
-            <div className="text-2xl font-semibold tabular-nums">{traffic.length}</div>
+            {systemReady ? (
+              <div className="text-2xl font-semibold tabular-nums">{traffic.length}</div>
+            ) : (
+              <Skeleton className="h-8 w-14" />
+            )}
           </CardHeader>
           <CardContent className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-            {settings?.traffic_capture ? (
+            {!liveReady ? (
+              <Skeleton className="h-3 w-28" />
+            ) : settings?.traffic_capture ? (
               <>
                 <LiveDot />
                 <span>{t("Recording")}</span>
@@ -554,16 +612,24 @@ export default function DashboardPage() {
             <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
               <ZapIcon className="size-3" /> {t("Token usage")}
             </div>
-            <div className="text-2xl font-semibold tabular-nums">
-              {formatTokens(displayedTokens.input + displayedTokens.output) || "—"}
-            </div>
+            {tokensReady ? (
+              <div className="text-2xl font-semibold tabular-nums">
+                {formatTokens(displayedTokens.input + displayedTokens.output) || "—"}
+              </div>
+            ) : (
+              <Skeleton className="h-8 w-14" />
+            )}
           </CardHeader>
           <CardContent className="text-[10px] text-muted-foreground">
-            {t("In {input} (incl. cache {cache}) · Out {output}", {
-              input: formatTokens(displayedTokens.input),
-              cache: formatTokens(displayedTokens.cacheRead),
-              output: formatTokens(displayedTokens.output),
-            })}
+            {tokensReady ? (
+              t("In {input} (incl. cache {cache}) · Out {output}", {
+                input: formatTokens(displayedTokens.input),
+                cache: formatTokens(displayedTokens.cacheRead),
+                output: formatTokens(displayedTokens.output),
+              })
+            ) : (
+              <Skeleton className="h-3 w-32" />
+            )}
           </CardContent>
         </Card>
       </div>
@@ -775,7 +841,9 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {dailyTokenData.length === 0 ? (
+            {!tokensReady ? (
+              <Skeleton className="w-full flex-1" style={{ minHeight: 180 }} />
+            ) : dailyTokenData.length === 0 ? (
               <div
                 className="flex flex-1 items-center justify-center rounded-lg border bg-muted/10 text-xs text-muted-foreground"
                 style={{ minHeight: 180 }}
@@ -863,7 +931,9 @@ export default function DashboardPage() {
           </div>
 
           <div className="divide-y">
-            {recentActivity.length === 0 ? (
+            {!liveReady ? (
+              <Skeleton className="my-2 h-24 w-full" />
+            ) : recentActivity.length === 0 ? (
               <div className="py-4 text-center text-xs text-muted-foreground">{t("No activity records")}</div>
             ) : (
               recentActivity.map((a) => (
@@ -908,7 +978,9 @@ export default function DashboardPage() {
           </div>
 
           <div className="divide-y">
-            {recentFindings.length === 0 ? (
+            {!liveReady ? (
+              <Skeleton className="my-2 h-24 w-full" />
+            ) : recentFindings.length === 0 ? (
               <div className="py-4 text-center text-xs text-muted-foreground">{t("No findings")}</div>
             ) : (
               recentFindings.map((f) => (
@@ -969,7 +1041,13 @@ export default function DashboardPage() {
               </tr>
             </thead>
             <tbody>
-              {sortedTasks.length === 0 ? (
+              {!tasksReady ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-3">
+                    <Skeleton className="h-16 w-full" />
+                  </td>
+                </tr>
+              ) : sortedTasks.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-6 text-center text-xs text-muted-foreground">
                     {t("No tasks")}
@@ -1035,7 +1113,9 @@ export default function DashboardPage() {
             {t("Asset distribution")}
           </SectionTitle>
 
-          {assetByType.length === 0 ? (
+          {!systemReady ? (
+            <Skeleton className="my-2 h-24 w-full" />
+          ) : assetByType.length === 0 ? (
             <div className="py-6 text-center text-xs text-muted-foreground">{t("No asset data")}</div>
           ) : (
             <div className="flex flex-col gap-2">
@@ -1068,7 +1148,9 @@ export default function DashboardPage() {
           </SectionTitle>
 
           {/* bar chart */}
-          {trafficByCodes.length === 0 ? (
+          {!systemReady ? (
+            <Skeleton className="my-2 h-24 w-full" />
+          ) : trafficByCodes.length === 0 ? (
             <div className="py-6 text-center text-xs text-muted-foreground">{t("No traffic data")}</div>
           ) : (
             <>

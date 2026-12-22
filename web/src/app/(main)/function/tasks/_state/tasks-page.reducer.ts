@@ -36,6 +36,12 @@ export type TasksBulkRequest = "pause" | "resume" | "moveCategory";
 
 export type TasksPageState = {
   tasks: Task[];
+  // Author: Suhail Akhtar — bug fix: first-load flag and last fetch error for the task list, so the
+  // page can show a skeleton before the first response and an error (not "No tasks yet") when it fails.
+  /** True once the first task-list response (success or failure) has settled. */
+  loaded: boolean;
+  /** Message of the latest failed task-list fetch; cleared by the next success. */
+  error: string | null;
   categories: TasksCategories;
   filters: TasksFilters;
   /** One-based, client-side pager over the filtered list. */
@@ -52,6 +58,7 @@ export type TasksPageAction =
   | SelectionAction<string>
   | RequestAction<TasksBulkRequest>
   | { type: "tasksLoaded"; tasks: Task[] }
+  | { type: "tasksLoadFailed"; error: string }
   | { type: "taskCategoryMoved"; taskID: string; category: TaskCategory | null }
   | { type: "categoriesLoaded"; categories: TaskCategory[] }
   | { type: "filtersChanged"; patch: Partial<TasksFilters> }
@@ -64,6 +71,8 @@ export type TasksPageAction =
 export function initTasksPageState(nowSec: number): TasksPageState {
   return {
     tasks: [],
+    loaded: false,
+    error: null,
     categories: { items: [], loaded: false },
     filters: { query: "", status: "all", category: "all", hydrated: false },
     pagination: createPagination(20, 1),
@@ -99,7 +108,10 @@ export function tasksPageReducer(state: TasksPageState, action: TasksPageAction)
   if (isRequestAction<TasksBulkRequest>(action)) return setSlice(state, "bulk", requestReducer(state.bulk, action));
   switch (action.type) {
     case "tasksLoaded":
-      return withTasks(state, action.tasks);
+      return { ...withTasks(state, action.tasks), loaded: true, error: null };
+    case "tasksLoadFailed":
+      // Keep any stale tasks; only the flags change.
+      return { ...state, loaded: true, error: action.error };
     case "taskCategoryMoved":
       return withTasks(state, moveTaskCategory(state.tasks, action.taskID, action.category));
     case "categoriesLoaded":

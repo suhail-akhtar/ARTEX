@@ -64,6 +64,11 @@ func TestLogSinkWriteTimeoutAndRestart(t *testing.T) {
 		defer conn.Close()
 		s.add(LogLine{Text: "delayed"})
 		_, delayed := s.recent(0, 0)
+		// Author: Suhail Akhtar — perf: persistLogs now writes lines that are queued
+		// together as one batch. Let the "delayed" write get in flight first, so
+		// "next" arrives while it waits and is written separately afterwards, which
+		// is the sequence this test is about (a timed-out write does not lose later lines).
+		synctest.Wait()
 		s.add(LogLine{Text: "next"})
 		synctest.Wait()
 		time.Sleep(5 * time.Second)
@@ -145,4 +150,32 @@ func TestLogSinkWriteErrorOmitsPrivateData(t *testing.T) {
 			t.Fatalf("unexpected diagnostics: %q", diagnostics.String())
 		}
 	})
+}
+
+// Author: Suhail Akhtar — perf: a batch is one INSERT, every line gets its own
+// database id in order, and the stored rows match the lines.
+func TestLogSinkWriteBatchStampsEachLine(t *testing.T) {
+	pg := logHistoryDB(t)
+	var diagnostics bytes.Buffer
+	s := &logSinkT{cap: 10, out: &diagnostics}
+	for _, text := range []string{"one", "two", "three"} {
+		s.add(LogLine{Level: "warn", Tag: "t", Text: text})
+	}
+	batch, _ := s.recent(0, 0)
+
+	s.writeLogBatch(t.Context(), pg, batch)
+
+	if diagnostics.Len() != 0 {
+		t.Fatalf("unexpected diagnostics: %q", diagnostics.String())
+	}
+	lines, _ := s.recent(0, 0)
+	for i, l := range lines {
+		if l.DBID == 0 || (i > 0 && l.DBID <= lines[i-1].DBID) {
+			t.Fatalf("line %d has db id %d after %+v, want ascending non-zero ids", i, l.DBID, lines)
+		}
+		rows, err := pg.ListLogsBefore(l.DBID+1, 1)
+		if err != nil || len(rows) != 1 || rows[0].ID != l.DBID || rows[0].Text != l.Text || rows[0].Level != "warn" || rows[0].Tag != "t" {
+			t.Fatalf("stored row for %q = %+v, err %v", l.Text, rows, err)
+		}
+	}
 }

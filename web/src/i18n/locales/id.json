@@ -3527,5 +3527,9 @@
   "Could not load the graph": "Tidak dapat memuat grafik",
   "Could not load the graph: {error}": "Tidak dapat memuat grafik: {error}",
   "Could not load findings": "Tidak dapat memuat temuan",
-  "Could not load findings: {error}": "Tidak dapat memuat temuan: {error}"
+  "Could not load findings: {error}": "Tidak dapat memuat temuan: {error}",
+  "Could not load finding {id}: {error}": "Tidak dapat memuat temuan {id}: {error}",
+  "No engagements yet. Click \"New engagement\" at the top right to start.": "Belum ada engagement. Klik \"Engagement baru\" di kanan atas untuk memulai.",
+  "Could not load engagements: {error}": "Tidak dapat memuat engagement: {error}",
+  "Could not load some statistics: {error}": "Tidak dapat memuat sebagian statistik: {error}"
 }

@@ -3527,5 +3527,9 @@
   "Could not load the graph": "No se pudo cargar el gráfico",
   "Could not load the graph: {error}": "No se pudo cargar el gráfico: {error}",
   "Could not load findings": "No se pudieron cargar los hallazgos",
-  "Could not load findings: {error}": "No se pudieron cargar los hallazgos: {error}"
+  "Could not load findings: {error}": "No se pudieron cargar los hallazgos: {error}",
+  "Could not load finding {id}: {error}": "No se pudo cargar el hallazgo {id}: {error}",
+  "No engagements yet. Click \"New engagement\" at the top right to start.": "Aún no hay compromisos. Haz clic en \"Nuevo compromiso\" en la parte superior derecha para empezar.",
+  "Could not load engagements: {error}": "No se pudieron cargar los compromisos: {error}",
+  "Could not load some statistics: {error}": "No se pudieron cargar algunas estadísticas: {error}"
 }

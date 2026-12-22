@@ -50,6 +50,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
 import { TaskTemplateControls, type TaskTemplateDrafts } from "@/components/task-template-controls";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -114,6 +115,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -305,6 +307,7 @@ export default function TasksPage() {
     initTasksPageState(Math.floor(Date.now() / 1000)),
   );
   const { tasks, nowSec, selectedIds } = state;
+  const { loaded: tasksFetched, error: tasksError } = state;
   const { items: categories, loaded: categoriesLoaded } = state.categories;
   const { query, status: statusFilter, category: categoryFilter, hydrated: filtersHydrated } = state.filters;
   const { page, size: pageSize } = state.pagination;
@@ -436,8 +439,12 @@ export default function TasksPage() {
         lastRef.current = sig;
         dispatch({ type: "tasksLoaded", tasks: next });
       })
-      .catch(() => {
-        // Polling is best-effort; the next interval retries automatically.
+      .catch((e) => {
+        // Author: Suhail Akhtar — bug fix: record the failure (first-load error / stale data) instead of
+        // swallowing it. Polling still retries automatically; clearing the signature makes the next
+        // success dispatch even when the payload equals the pre-failure one, so the error clears.
+        lastRef.current = "";
+        dispatch({ type: "tasksLoadFailed", error: (e as Error).message || "request failed" });
       });
   }, [companyId]);
 
@@ -936,9 +943,28 @@ export default function TasksPage() {
               />
             </div>
 
-            {tasks.length === 0 ? (
+            {/* Author: Suhail Akhtar — bug fix: skeleton until the first response, an error Alert with Retry
+                when the fetch failed with nothing to show, and the empty state only for a settled,
+                error-free, empty list (copy now names the real "New engagement" button). */}
+            {!tasksFetched ? (
+              <div className="mx-4 grid gap-2 lg:mx-6" role="status" aria-busy="true" aria-label={t("Loading…")}>
+                <Skeleton className="h-9 w-full" />
+                <Skeleton className="h-14 w-full" />
+                <Skeleton className="h-14 w-full" />
+                <Skeleton className="h-14 w-full" />
+              </div>
+            ) : tasksError && tasks.length === 0 ? (
+              <Alert variant="danger" className="mx-4 w-auto lg:mx-6">
+                <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+                  <span>{t("Could not load engagements: {error}", { error: tasksError })}</span>
+                  <Button variant="outline" size="sm" onClick={load}>
+                    {t("Retry")}
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            ) : tasks.length === 0 ? (
               <div className="mx-4 flex items-center justify-center rounded-lg border border-dashed py-20 text-muted-foreground text-sm lg:mx-6">
-                {t('No tasks yet. Click "New task" at the top right to start.')}
+                {t('No engagements yet. Click "New engagement" at the top right to start.')}
               </div>
             ) : filtered.length === 0 ? (
               <div className="mx-4 flex items-center justify-center rounded-lg border border-dashed py-20 text-muted-foreground text-sm lg:mx-6">

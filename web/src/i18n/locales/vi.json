@@ -3527,5 +3527,9 @@
   "Could not load the graph": "Không thể tải đồ thị",
   "Could not load the graph: {error}": "Không thể tải đồ thị: {error}",
   "Could not load findings": "Không thể tải phát hiện",
-  "Could not load findings: {error}": "Không thể tải phát hiện: {error}"
+  "Could not load findings: {error}": "Không thể tải phát hiện: {error}",
+  "Could not load finding {id}: {error}": "Không thể tải phát hiện {id}: {error}",
+  "No engagements yet. Click \"New engagement\" at the top right to start.": "Chưa có chiến dịch nào. Nhấp \"Chiến dịch mới\" ở góc trên bên phải để bắt đầu.",
+  "Could not load engagements: {error}": "Không thể tải các chiến dịch: {error}",
+  "Could not load some statistics: {error}": "Không thể tải một số thống kê: {error}"
 }

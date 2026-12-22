@@ -3527,5 +3527,9 @@
   "Could not load the graph": "Não foi possível carregar o grafo",
   "Could not load the graph: {error}": "Não foi possível carregar o grafo: {error}",
   "Could not load findings": "Não foi possível carregar os achados",
-  "Could not load findings: {error}": "Não foi possível carregar os achados: {error}"
+  "Could not load findings: {error}": "Não foi possível carregar os achados: {error}",
+  "Could not load finding {id}: {error}": "Não foi possível carregar o achado {id}: {error}",
+  "No engagements yet. Click \"New engagement\" at the top right to start.": "Ainda não há engajamentos. Clique em \"Novo engajamento\" no canto superior direito para começar.",
+  "Could not load engagements: {error}": "Não foi possível carregar os engajamentos: {error}",
+  "Could not load some statistics: {error}": "Não foi possível carregar algumas estatísticas: {error}"
 }

@@ -3527,5 +3527,9 @@
   "Could not load the graph": "無法載入圖譜",
   "Could not load the graph: {error}": "無法載入圖譜：{error}",
   "Could not load findings": "無法載入發現",
-  "Could not load findings: {error}": "無法載入發現：{error}"
+  "Could not load findings: {error}": "無法載入發現：{error}",
+  "Could not load finding {id}: {error}": "無法載入發現 {id}：{error}",
+  "No engagements yet. Click \"New engagement\" at the top right to start.": "尚無測試專案。請點擊右上角的「新增測試專案」開始。",
+  "Could not load engagements: {error}": "無法載入測試專案：{error}",
+  "Could not load some statistics: {error}": "無法載入部分統計資料：{error}"
 }

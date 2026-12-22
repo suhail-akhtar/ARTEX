@@ -27,6 +27,13 @@ type Scheduler struct {
 	s    *Server
 	pg   *db.DB
 	tick time.Duration
+
+	// Author: Suhail Akhtar — perf: in-memory copy of the persisted fired-sets
+	// (key → ids). The scheduler goroutine is the only writer of scheduler_state's
+	// fired_* keys, so the copy is authoritative after the first load; it saves
+	// re-reading and re-parsing the whole JSON array every 5s tick. Touched only
+	// from step()/init() (one goroutine), so it needs no lock.
+	firedCache map[string]map[int64]bool
 }
 
 const (
@@ -179,6 +186,12 @@ func (sc *Scheduler) fireFindings(triggers []*db.AgentTrigger) {
 		}
 	}
 	last, _ := strconv.ParseInt(sc.mustState(schedKeyLastFinding), 10, 64)
+	// Author: Suhail Akhtar — perf: no enabled trigger of this kind, so only consume
+	// (advance the watermark via max id); never replay, never read event rows.
+	if len(want) == 0 {
+		sc.advanceWatermark(schedKeyLastFinding, last, sc.pg.MaxFindingIDSince)
+		return
+	}
 	events, err := sc.pg.NewFindingsSince(last)
 	if err != nil || len(events) == 0 {
 		return
@@ -186,6 +199,7 @@ func (sc *Scheduler) fireFindings(triggers []*db.AgentTrigger) {
 	// Advance the watermark whether or not any on_finding trigger is active: a
 	// finding fires only for triggers live at the moment it appears. Otherwise a
 	// trigger enabled later would replay the entire historical backlog at once.
+	// (With no on_finding trigger the cheap max-id path above does exactly that.)
 	maxID := last
 	for _, e := range events {
 		if e.NodeID > maxID {
@@ -294,6 +308,12 @@ func (sc *Scheduler) fireTaskCreates(triggers []*db.AgentTrigger) {
 		}
 	}
 	last, _ := strconv.ParseInt(sc.mustState(schedKeyLastTaskCreate), 10, 64)
+	// Author: Suhail Akhtar — perf: no enabled trigger of this kind, so only consume
+	// (advance the watermark via max id); never replay, never read event rows.
+	if len(want) == 0 {
+		sc.advanceWatermark(schedKeyLastTaskCreate, last, sc.pg.MaxTaskIDSince)
+		return
+	}
 	events, err := sc.pg.NewTasksSince(last)
 	if err != nil || len(events) == 0 {
 		return
@@ -326,6 +346,12 @@ func (sc *Scheduler) fireToolCalls(triggers []*db.AgentTrigger) {
 		}
 	}
 	last, _ := strconv.ParseInt(sc.mustState(schedKeyLastToolCall), 10, 64)
+	// Author: Suhail Akhtar — perf: no enabled trigger of this kind, so only consume
+	// (advance the watermark via max id); never replay, never read event rows.
+	if len(want) == 0 {
+		sc.advanceWatermark(schedKeyLastToolCall, last, sc.pg.MaxToolCallIDSince)
+		return
+	}
 	events, err := sc.pg.NewToolCallsSince(last)
 	if err != nil || len(events) == 0 {
 		return
@@ -355,6 +381,30 @@ func (sc *Scheduler) fireToolCalls(triggers []*db.AgentTrigger) {
 	_ = sc.pg.SetSchedState(schedKeyLastToolCall, strconv.FormatInt(maxID, 10))
 }
 
+// advanceWatermark moves the id watermark stored under key up to the newest id
+// maxSince reports, without reading any event rows. It is the no-trigger path of
+// fireFindings/fireToolCalls/fireTaskCreates.
+//
+// Why it is equivalent to the full scan: with no trigger of that kind enabled
+// the full scan fires nothing and only sets the watermark to the largest id it
+// saw, so a trigger enabled later sees new events only (never the backlog).
+// maxSince(last) returns the largest id of the same kind above last (or last),
+// which is that same value (it may also count ids of soft-deleted tasks, which
+// the full scan would skip; those never fire, so consuming them is harmless).
+// The watermark never moves backwards and is written only when it advances, and
+// an error leaves it where it is, to be retried on the next tick.
+// Author: Suhail Akhtar — perf: O(new rows) instead of O(rows with details) per tick
+// while no trigger is enabled; semantics (consume, never replay) unchanged.
+func (sc *Scheduler) advanceWatermark(key string, last int64, maxSince func(int64) (int64, error)) {
+	maxID, err := maxSince(last)
+	if err != nil || maxID <= last {
+		return
+	}
+	if err := sc.pg.SetSchedState(key, strconv.FormatInt(maxID, 10)); err != nil {
+		log.Printf("[scheduler] save %s failed: %v", key, err)
+	}
+}
+
 func findingTriggerContext(e db.TaskEvent) string {
 	return "\n\n[This run was triggered by a task finding]" +
 		agent.FrameTriggerData(fmt.Sprintf("Finding: [%s/%s] %s", e.VulnClass, e.Severity, e.Summary))
@@ -371,7 +421,7 @@ func toolCallTriggerContext(e db.TaskEvent) string {
 		errTag = "[error] "
 	}
 	return "\n\n[This run was triggered by a tool call]" + agent.FrameTriggerData(
-		fmt.Sprintf("Tool: %s\nInput: %s\nOutput: %s%s", e.Tool, trunc(e.ToolInput, 1500), errTag, trunc(e.ToolOutput, 1500)))
+		fmt.Sprintf("Tool: %s\nInput: %s\nOutput: %s%s", e.Tool, truncOf(e.ToolInput, 1500, e.ToolInputLen), errTag, truncOf(e.ToolOutput, 1500, e.ToolOutputLen)))
 }
 
 // containsFold reports whether name is in set (case-insensitive).
@@ -386,11 +436,22 @@ func containsFold(set []string, name string) bool {
 
 // trunc caps s to max runes, appending an ellipsis + original length when cut.
 func trunc(s string, max int) string {
+	return truncOf(s, max, 0)
+}
+
+// truncOf is trunc for a string the database already cut: total is the original
+// character count (0 or smaller than len(s) means "len(s)").
+// Author: Suhail Akhtar — perf: tool-call details are capped in SQL, but the
+// "(truncated, N chars in total)" note must still report the real size.
+func truncOf(s string, max, total int) string {
 	r := []rune(s)
 	if len(r) <= max {
 		return s
 	}
-	return string(r[:max]) + fmt.Sprintf("…(truncated, %d chars in total)", len(r))
+	if total < len(r) {
+		total = len(r)
+	}
+	return string(r[:max]) + fmt.Sprintf("…(truncated, %d chars in total)", total)
 }
 
 func (sc *Scheduler) mustState(key string) string {
@@ -398,21 +459,44 @@ func (sc *Scheduler) mustState(key string) string {
 	return v
 }
 
+// firedSet returns the fired-set stored under key. It is read from
+// scheduler_state once and then served from memory (sc.firedCache); the caller
+// may mutate the returned map and must hand it to saveFiredSet to persist it.
+// Author: Suhail Akhtar — perf: no per-tick re-read/parse of the JSON array.
 func (sc *Scheduler) firedSet(key string) map[int64]bool {
+	if set, ok := sc.firedCache[key]; ok {
+		return set
+	}
 	out := map[int64]bool{}
 	raw := sc.mustState(key)
-	if raw == "" {
-		return out
-	}
-	var ids []int64
-	if json.Unmarshal([]byte(raw), &ids) == nil {
-		for _, id := range ids {
-			out[id] = true
+	if raw != "" {
+		var ids []int64
+		if json.Unmarshal([]byte(raw), &ids) == nil {
+			for _, id := range ids {
+				out[id] = true
+			}
 		}
 	}
+	if sc.firedCache == nil {
+		sc.firedCache = map[string]map[int64]bool{}
+	}
+	sc.firedCache[key] = out
 	return out
 }
 
+// saveFiredSet persists set under key and makes it the cached copy. If the write
+// fails the cache entry is dropped, so the next firedSet re-reads the last
+// persisted value and the scan redoes the unsaved marks, exactly as before the
+// cache existed (at-least-once, never silently lost).
+//
+// The sets are deliberately NOT pruned by id: MetGoals returns every met goal
+// of live tasks in id order, but a goal is met long after it is created, so an
+// old id can still turn up later and an id watermark would skip it; and
+// dropping ids MetGoals no longer returns would re-fire a reopened or restored
+// goal. TimedOutTasks entries are already pruned to the tasks still timed out
+// (newTaskTimeouts). So the set stays bounded by the live met goals / timed-out
+// tasks; what this change removes is the per-tick read and parse of it.
+// Author: Suhail Akhtar — perf: cache + write only on change; prune judged unsafe.
 func (sc *Scheduler) saveFiredSet(key string, set map[int64]bool) {
 	ids := make([]int64, 0, len(set))
 	for id := range set {
@@ -421,5 +505,11 @@ func (sc *Scheduler) saveFiredSet(key string, set map[int64]bool) {
 	b, _ := json.Marshal(ids)
 	if err := sc.pg.SetSchedState(key, string(b)); err != nil {
 		log.Printf("[scheduler] save %s failed: %v", key, err)
+		delete(sc.firedCache, key)
+		return
 	}
+	if sc.firedCache == nil {
+		sc.firedCache = map[string]map[int64]bool{}
+	}
+	sc.firedCache[key] = set
 }

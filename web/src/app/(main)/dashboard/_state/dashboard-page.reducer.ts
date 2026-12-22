@@ -52,9 +52,21 @@ export type TokenView = {
   days: TokenDays;
 };
 
+// Author: Suhail Akhtar — bug fix: per-source first-load flag and last fetch error, so the page can
+// show skeletons before the first response instead of zeros / "No data", and surface failures.
+export type DashboardSource = "tasks" | "live" | "system";
+export type DashboardSourceStatus = {
+  /** True once the source has answered successfully at least once. */
+  loaded: boolean;
+  /** Message of the latest failed poll; cleared by the next success. */
+  error: string | null;
+};
+export type DashboardStatus = Record<DashboardSource, DashboardSourceStatus>;
+
 export type DashboardPageState = {
   /** Polled on its own: the task list is the most expensive source. */
   tasks: Task[];
+  status: DashboardStatus;
   live: DashboardLive;
   system: DashboardSystem;
   tokenView: TokenView;
@@ -64,10 +76,15 @@ export type DashboardPageAction =
   | { type: "tasksLoaded"; tasks: Task[] }
   | { type: "liveLoaded"; live: DashboardLive }
   | { type: "systemLoaded"; system: DashboardSystem }
+  | { type: "sourceFailed"; source: DashboardSource; error: string }
   | { type: "tokenViewChanged"; patch: Partial<TokenView> };
+
+const pendingSource: DashboardSourceStatus = { loaded: false, error: null };
+const settledSource: DashboardSourceStatus = { loaded: true, error: null };
 
 export const initialDashboardPageState: DashboardPageState = {
   tasks: [],
+  status: { tasks: pendingSource, live: pendingSource, system: pendingSource },
   live: {
     findings: [],
     stats: null,
@@ -90,16 +107,40 @@ export const initialDashboardPageState: DashboardPageState = {
   tokenView: { version: "old", tab: "all", days: 30 },
 };
 
+/** Marks a source as answered. Returns the same status object when nothing changed. */
+function withSourceSettled(status: DashboardStatus, source: DashboardSource): DashboardStatus {
+  const cur = status[source];
+  return cur.loaded && cur.error === null ? status : { ...status, [source]: settledSource };
+}
+
 export function dashboardPageReducer(state: DashboardPageState, action: DashboardPageAction): DashboardPageState {
   switch (action.type) {
-    case "tasksLoaded":
-      return action.tasks === state.tasks ? state : { ...state, tasks: action.tasks };
-    case "liveLoaded":
-      return JSON.stringify(action.live) === JSON.stringify(state.live) ? state : { ...state, live: action.live };
-    case "systemLoaded":
-      return JSON.stringify(action.system) === JSON.stringify(state.system)
+    case "tasksLoaded": {
+      const status = withSourceSettled(state.status, "tasks");
+      return action.tasks === state.tasks && status === state.status
         ? state
-        : { ...state, system: action.system };
+        : { ...state, tasks: action.tasks, status };
+    }
+    case "liveLoaded": {
+      const status = withSourceSettled(state.status, "live");
+      return JSON.stringify(action.live) === JSON.stringify(state.live) && status === state.status
+        ? state
+        : { ...state, live: action.live, status };
+    }
+    case "systemLoaded": {
+      const status = withSourceSettled(state.status, "system");
+      return JSON.stringify(action.system) === JSON.stringify(state.system) && status === state.status
+        ? state
+        : { ...state, system: action.system, status };
+    }
+    case "sourceFailed": {
+      // Keep stale data; only record the error. An identical repeat failure is a no-op.
+      if (state.status[action.source].error === action.error) return state;
+      return {
+        ...state,
+        status: { ...state.status, [action.source]: { ...state.status[action.source], error: action.error } },
+      };
+    }
     case "tokenViewChanged":
       return setSlice(state, "tokenView", mergePatch(state.tokenView, action.patch));
   }

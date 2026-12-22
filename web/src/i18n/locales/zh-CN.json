@@ -3527,5 +3527,9 @@
   "Could not load the graph": "无法加载图谱",
   "Could not load the graph: {error}": "无法加载图谱：{error}",
   "Could not load findings": "无法加载发现",
-  "Could not load findings: {error}": "无法加载发现：{error}"
+  "Could not load findings: {error}": "无法加载发现：{error}",
+  "Could not load finding {id}: {error}": "无法加载发现 {id}：{error}",
+  "No engagements yet. Click \"New engagement\" at the top right to start.": "暂无测试项目。点击右上角的“新建测试项目”开始。",
+  "Could not load engagements: {error}": "无法加载测试项目：{error}",
+  "Could not load some statistics: {error}": "无法加载部分统计数据：{error}"
 }

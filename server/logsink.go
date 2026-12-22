@@ -62,6 +62,13 @@ var logSink = &logSinkT{cap: 3000, subs: map[chan LogLine]struct{}{}, out: os.St
 
 // StartLogCapture redirects the standard log package through the in-memory sink
 // (still writing to stderr). Call once at startup, as early as possible.
+//
+// Author: Suhail Akhtar — ops: this also captures log/slog. Go's default slog
+// handler already writes every record through the standard log package, so once
+// the standard logger is teed into the sink here, slog.* events (llmpool,
+// archive, traffic, agents) land in the /logs ring and server_logs too — no
+// slog.SetDefault is needed, and adding a second handler would only risk
+// duplicate lines. TestSlogEventsReachLogSinkThroughStdLogger pins this.
 func StartLogCapture() { log.SetOutput(logSink) }
 
 // SetDB wires a postgres DB into the sink once (idempotent). It:
@@ -113,6 +120,20 @@ func logFailureReason(err error) string {
 	return "failed"
 }
 
+// logBatchMax is the most lines persistLogs puts in one INSERT.
+// Author: Suhail Akhtar — perf: replaces one INSERT round trip per log line.
+const logBatchMax = 200
+
+// persistLogs drains ch into server_logs. It writes the line it was woken for
+// together with whatever else is already queued (up to logBatchMax) in a single
+// INSERT, so under load the queue that builds while one INSERT is in flight goes
+// out as one batch (group commit), and an idle sink still writes each line
+// immediately: no timer, no added latency. It keeps the earlier behavior
+// otherwise: the producer side (add) drops lines when the queue is full, a failed
+// or timed-out write is not retried (a timeout may follow a commit, and a retry
+// could duplicate rows), and only a fixed failure reason is reported, never row
+// contents.
+// Author: Suhail Akhtar — perf: batch persistence via db.InsertLogsContext.
 func (s *logSinkT) persistLogs(ctx context.Context, pg *db.DB, ch <-chan LogLine) {
 	defer func() {
 		s.mu.Lock()
@@ -123,24 +144,67 @@ func (s *logSinkT) persistLogs(ctx context.Context, pg *db.DB, ch <-chan LogLine
 		select {
 		case <-ctx.Done():
 			return
-		case line, ok := <-ch:
+		case first, ok := <-ch:
 			if !ok {
 				return
 			}
-			writeCtx, cancel := context.WithTimeout(ctx, logDatabaseTimeout)
-			id, err := pg.InsertLogContext(writeCtx, line.Level, line.Tag, line.Text)
-			cancel()
-			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				// A timeout may follow a commit. Retrying could duplicate the row.
-				fmt.Fprintf(s.out, "[logsink] db write: %s seq=%d\n", logFailureReason(err), line.Seq)
-				continue
+			batch, open := drainLogBatch(ch, first, logBatchMax)
+			s.writeLogBatch(ctx, pg, batch)
+			if !open {
+				return
 			}
-			s.stampDBID(line.Seq, id)
 		}
 	}
+}
+
+// writeLogBatch inserts batch in one statement and stamps each line's database id.
+func (s *logSinkT) writeLogBatch(ctx context.Context, pg *db.DB, batch []LogLine) {
+	rows := make([]db.DBLog, len(batch))
+	for i, l := range batch {
+		rows[i] = db.DBLog{Level: l.Level, Tag: l.Tag, Text: l.Text}
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, logDatabaseTimeout)
+	ids, err := pg.InsertLogsContext(writeCtx, rows)
+	cancel()
+	if err != nil || len(ids) != len(batch) {
+		if ctx.Err() != nil {
+			return
+		}
+		reason := "failed"
+		if err != nil {
+			reason = logFailureReason(err)
+		}
+		if len(batch) == 1 {
+			fmt.Fprintf(s.out, "[logsink] db write: %s seq=%d\n", reason, batch[0].Seq)
+		} else {
+			fmt.Fprintf(s.out, "[logsink] db write: %s seq=%d lines=%d\n", reason, batch[0].Seq, len(batch))
+		}
+		return
+	}
+	for i, l := range batch {
+		s.stampDBID(l.Seq, ids[i])
+	}
+}
+
+// drainLogBatch returns first plus up to max-1 further lines that are already
+// queued on ch, in order, without waiting for more. open is false when ch was
+// closed (the caller writes the batch and stops).
+// Author: Suhail Akhtar — perf: the batching rule of persistLogs, kept pure so it
+// can be tested without a database.
+func drainLogBatch(ch <-chan LogLine, first LogLine, max int) (batch []LogLine, open bool) {
+	batch = append(make([]LogLine, 0, min(max, len(ch)+1)), first)
+	for len(batch) < max {
+		select {
+		case l, ok := <-ch:
+			if !ok {
+				return batch, false
+			}
+			batch = append(batch, l)
+		default:
+			return batch, true
+		}
+	}
+	return batch, true
 }
 
 // slot maps a logical offset from the oldest line to its backing slot.

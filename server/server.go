@@ -920,6 +920,8 @@ func (s *Server) apiRoutes() *apiMux {
 
 	s.handle(mux, "GET /api/health", perm.Public, s.health)
 	s.handle(mux, "GET /api/ready", perm.Public, s.ready)
+	// Author: Suhail Akhtar — ops: /api/admin/metrics (+ opt-in pprof), see ops_metrics.go.
+	s.registerOpsRoutes(mux)
 	s.handle(mux, "GET /api/stats", perm.Authenticated, s.stats)
 	s.handle(mux, "GET /api/logs", perm.Authenticated, s.getLogs)
 	s.handle(mux, "GET /api/logs/history", perm.Authenticated, s.getLogsHistory)

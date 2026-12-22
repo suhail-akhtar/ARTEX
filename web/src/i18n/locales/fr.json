@@ -3527,5 +3527,9 @@
   "Could not load the graph": "Impossible de charger le graphe",
   "Could not load the graph: {error}": "Impossible de charger le graphe : {error}",
   "Could not load findings": "Impossible de charger les constats",
-  "Could not load findings: {error}": "Impossible de charger les constats : {error}"
+  "Could not load findings: {error}": "Impossible de charger les constats : {error}",
+  "Could not load finding {id}: {error}": "Impossible de charger le constat {id} : {error}",
+  "No engagements yet. Click \"New engagement\" at the top right to start.": "Aucune mission pour l'instant. Cliquez sur « Nouvelle mission » en haut à droite pour commencer.",
+  "Could not load engagements: {error}": "Impossible de charger les missions : {error}",
+  "Could not load some statistics: {error}": "Impossible de charger certaines statistiques : {error}"
 }

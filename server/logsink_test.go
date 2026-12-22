@@ -2,7 +2,9 @@ package server
 
 import (
 	"io"
+	"log/slog"
 	"math"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -200,5 +202,68 @@ func BenchmarkLogSinkRecentOne(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		s.recent(0, 1)
+	}
+}
+
+// Author: Suhail Akhtar — perf: the batching rule of persistLogs. It takes only
+// lines already queued (never waits), stops at max, keeps order, and reports a
+// closed channel so the writer can flush and stop.
+func TestDrainLogBatch(t *testing.T) {
+	t.Run("takes queued lines up to max, in order, without waiting", func(t *testing.T) {
+		ch := make(chan LogLine, 10)
+		for i := 2; i <= 10; i++ {
+			ch <- LogLine{Seq: int64(i)}
+		}
+		batch, open := drainLogBatch(ch, LogLine{Seq: 1}, 5)
+		if !open || len(batch) != 5 {
+			t.Fatalf("got %d lines open=%v, want 5", len(batch), open)
+		}
+		for i, l := range batch {
+			if l.Seq != int64(i+1) {
+				t.Fatalf("batch[%d].Seq = %d, order must be preserved", i, l.Seq)
+			}
+		}
+		if len(ch) != 5 {
+			t.Fatalf("%d lines left queued, want 5 untouched", len(ch))
+		}
+	})
+
+	t.Run("idle queue gives a batch of one", func(t *testing.T) {
+		batch, open := drainLogBatch(make(chan LogLine, 4), LogLine{Seq: 1}, 200)
+		if !open || len(batch) != 1 {
+			t.Fatalf("got %d lines open=%v, want just the first line", len(batch), open)
+		}
+	})
+
+	t.Run("closed channel", func(t *testing.T) {
+		ch := make(chan LogLine, 1)
+		ch <- LogLine{Seq: 2}
+		close(ch)
+		batch, open := drainLogBatch(ch, LogLine{Seq: 1}, 200)
+		if open || len(batch) != 2 {
+			t.Fatalf("got %d lines open=%v, want 2 lines and open=false", len(batch), open)
+		}
+	})
+}
+
+// Author: Suhail Akhtar — ops: slog events already reach the sink. With no
+// slog.SetDefault call, Go's default slog handler writes through the standard
+// logger, which StartLogCapture points at logSink; this pins that behavior so
+// the /logs ring keeps seeing slog.* events (with level and tag) and nobody
+// "fixes" it with a second handler that would duplicate lines.
+func TestSlogEventsReachLogSinkThroughStdLogger(t *testing.T) {
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.Default().Handler())) // keep whatever default another test left
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	sink, _ := captureLogSink(t)
+
+	slog.Warn("[llmpool] key cooling down", "key", "k1")
+	lines, _ := sink.recent(0, 0)
+	if len(lines) != 1 {
+		t.Fatalf("sink holds %d lines after one slog.Warn, want 1", len(lines))
+	}
+	got := lines[0]
+	if got.Level != "warn" || got.Tag != "llmpool" || !strings.Contains(got.Text, "key cooling down") || !strings.Contains(got.Text, "key=k1") {
+		t.Fatalf("slog line captured as %+v", got)
 	}
 }

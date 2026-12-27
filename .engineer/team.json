@@ -1,0 +1,5 @@
+{
+  "merge": { "how": "merge", "approvals": 1, "checksGreen": true, "threadsResolved": true, "upToDate": false, "owners": false },
+  "pullRequests": { "draftFirst": true, "maxOpen": 3 },
+  "work": { "requireItem": false, "states": { "doing": "Doing", "review": "In review" } }
+}
